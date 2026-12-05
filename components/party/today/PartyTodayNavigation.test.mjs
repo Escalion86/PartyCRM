@@ -207,6 +207,7 @@ const host = ({
       },
       '@components/party/navigation/PartyUnsavedChangesBootstrap': () => null,
       './PartyToday': Today,
+      './PartyInboxReferenceField': () => null,
     },
     {
       window,

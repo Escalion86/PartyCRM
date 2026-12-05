@@ -7,7 +7,7 @@ import {
 import { getPartyInboxStateModel } from './partyInboxModels'
 import { partyInboxKey, resolvePartyInboxOrderId, resolvePartyInboxStatus } from '@helpers/partyInboxCore'
 import { getPartyInboxSlaView } from '@helpers/partyInboxSla'
-import { buildPartyInboxChannelPipeline, buildPartyInboxOverduePipeline } from '@helpers/partyInboxQuery'
+import { buildPartyInboxAllPipeline, buildPartyInboxOverduePipeline } from '@helpers/partyInboxQuery'
 
 export const partyInboxSources = {
   vk: { source: getPartyVkConversationModel, messages: getPartyVkMessageModel },
@@ -84,30 +84,48 @@ export const loadPartyInboxOverdue = async ({ tenantId, channels, page = 0, sale
   }
 }
 
-export const loadPartyInboxChannel = async ({ tenantId, channel, page = 0, salesStage = '', search = '', status = '' }) => {
-  const definition = partyInboxSources[channel]
-  const [Source, State, Messages, Clients] = await Promise.all([
-    definition.source(), getPartyInboxStateModel(),
-    search || status ? definition.messages?.() : undefined,
+export const loadPartyInboxAll = async ({ tenantId, channels, cursor, page = 0, salesStage = '', search = '', status = '' }) => {
+  if (!channels.length) return { hasMore: false, items: [], nextCursor: null }
+  const [State, models, Clients] = await Promise.all([
+    getPartyInboxStateModel(),
+    Promise.all(channels.map(async (channel) => {
+      const definition = partyInboxSources[channel]
+      const [Source, Messages] = await Promise.all([definition.source(), search || status ? definition.messages?.() : undefined])
+      return { channel, Source, Messages }
+    })),
     search ? getPartyClientModel() : undefined,
   ])
+  const { Source } = models[0]
   const filtered = Boolean(salesStage || search || status)
-  const filter = { tenantId, ...(channel === 'novofon' ? { provider: 'novofon' } : {}) }
-  const sources = filtered ? await Source.aggregate(buildPartyInboxChannelPipeline({
-    tenantId: Source.schema.path('tenantId').cast(tenantId), channel,
-    stateCollectionName: State.collection.name, messagesCollectionName: Messages?.collection.name,
+  const sources = await Source.aggregate(buildPartyInboxAllPipeline({
+    tenantId: Source.schema.path('tenantId').cast(tenantId),
+    sources: models.map(({ channel, Source: ChannelSource, Messages }) => ({ channel, collectionName: ChannelSource.collection.name, messagesCollectionName: Messages?.collection.name })),
+    stateCollectionName: State.collection.name,
     clientCollectionName: Clients?.collection.name, salesStage, search, status, page,
-  })) : await Source.find(filter)
-    .select('_id clientId orderId linkedClientId linkedOrderId clientName lastMessageText lastMessageAt unreadCount startedAt phone direction aiSummary createdAt')
-    .sort(channel === 'novofon' ? { startedAt: -1, _id: -1 } : { lastMessageAt: -1, _id: -1 })
-    .skip(page * 100).limit(101).lean()
+    cursor: cursor && { ...cursor, sourceId: Source.schema.path('_id').cast(cursor.sourceId) },
+  }))
   const hasMore = sources.length > 100
   const rows = sources.slice(0, 100)
-  const ids = rows.map((row) => row._id)
-  const [states, tokens] = await Promise.all([
-    filtered ? rows.flatMap((row) => row.inboxState ? [row.inboxState] : []) : State.find({ tenantId, channel, sourceId: { $in: ids } }).lean(),
-    status ? undefined : loadIncomingTokens({ definition, Source, tenantId, ids }),
+  const channelRows = models.map((model) => ({
+    ...model, ids: rows.filter((row) => row.inboxChannel === model.channel).map((row) => row._id),
+  })).filter(({ ids }) => ids.length)
+  const [states, tokenEntries] = await Promise.all([
+    filtered ? rows.flatMap((row) => row.inboxState ? [row.inboxState] : []) : channelRows.length ? State.find({
+      tenantId, $or: channelRows.map(({ channel, ids }) => ({ channel, sourceId: { $in: ids } })),
+    }).lean() : [],
+    status ? [] : Promise.all(channelRows.map(async ({ channel, Source: ChannelSource, ids }) => [channel, await loadIncomingTokens({
+      definition: partyInboxSources[channel], Source: ChannelSource, tenantId, ids,
+    })])),
   ])
-  const statesById = new Map(states.map((state) => [String(state.sourceId), state]))
-  return { hasMore, items: rows.map((row) => mapPartyInboxItem({ row, state: statesById.get(String(row._id)), channel, tokens, resolvedIncomingToken: row.inboxIncomingToken })) }
+  const statesById = new Map(states.map((state) => [partyInboxKey(state.channel, state.sourceId), state]))
+  const tokensByChannel = new Map(tokenEntries)
+  const last = rows.at(-1)
+  return {
+    hasMore,
+    nextCursor: hasMore ? `${+last.inboxActivityAt}:${last.inboxChannel}:${last._id}` : null,
+    items: rows.map((row) => mapPartyInboxItem({
+      row, state: statesById.get(partyInboxKey(row.inboxChannel, row._id)), channel: row.inboxChannel,
+      tokens: tokensByChannel.get(row.inboxChannel), resolvedIncomingToken: row.inboxIncomingToken,
+    })),
+  }
 }

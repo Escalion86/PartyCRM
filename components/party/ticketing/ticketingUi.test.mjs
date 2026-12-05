@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ticketKopecks, ticketMoney, ticketRubles } from './ticketingUi.js'
+import { ticketKopecks, ticketMoney, ticketRubles, ticketDate, ticketLocalDate } from './ticketingUi.js'
+import { parsePartyLocalDateTime } from '../../../helpers/partyWorkingSchedule.js'
+
+test('the session card, edit form and stored instant use the same venue time', () => {
+  const iso = '2026-12-05T03:00:00.000Z'
+  const zone = 'Asia/Krasnoyarsk'
+  assert.match(ticketDate(iso, zone), /10:00/)
+  assert.equal(ticketLocalDate(iso, zone), '2026-12-05T10:00')
+  assert.equal(parsePartyLocalDateTime(ticketLocalDate(iso, zone), zone), iso)
+  assert.match(ticketDate(iso, 'Europe/Moscow'), /06:00/)
+})
 
 test('cashier amounts use integer kopecks for Russian decimal input', () => {
   assert.equal(ticketKopecks('1 234,56'), 123456)

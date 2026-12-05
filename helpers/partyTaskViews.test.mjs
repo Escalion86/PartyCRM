@@ -107,15 +107,13 @@ test('search, assignment and independent column cursors are sent to server', () 
   assert.equal(query.get('orderId'), '700000000000000000000001')
 })
 
-test('today/overdue paging carries one explicit time snapshot and local day bounds', () => {
+test('today and overdue share a fixed snapshot and let the server choose company day bounds', () => {
   const now = new Date(2026, 9, 28, 23, 50)
   const today = buildPartyTasksQuery({ filter: 'today', now })
-  const from = new Date(today.get('dayFrom'))
-  const to = new Date(today.get('dayTo'))
-  assert.equal(from.getDate(), 28)
-  assert.equal(from.getHours(), 0)
-  assert.equal(to.getDate(), 29)
-  assert.equal(to.getHours(), 0)
+  assert.equal(today.get('now'), now.toISOString())
+  assert.equal(today.has('dayFrom'), false)
+  assert.equal(today.has('dayTo'), false)
+  assert.equal(today.get('sort'), 'due')
   assert.equal(
     buildPartyTasksQuery({ filter: 'overdue', now }).get('now'),
     now.toISOString()

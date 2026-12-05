@@ -1,4 +1,5 @@
-import { partyTaskLocalToUtc, partyTaskZonedParts, taskFailure, taskIdOf } from './partyTasks.js'
+import { taskFailure, taskIdOf } from './partyTasks.js'
+import { getPartyDayBounds } from './partyWorkingSchedule.js'
 
 const statuses = ['new', 'in_progress', 'done', 'canceled']
 const filters = ['all', 'open', 'overdue', 'today', 'undated', ...statuses]
@@ -24,21 +25,19 @@ export const parsePartyTaskQuery = (params, { timeZone = 'Europe/Moscow', now = 
   if (search.length > 240) taskFailure('Поисковая строка должна быть не длиннее 240 символов')
   const cursor = params.get('cursor') || ''
   const orderId = params.get('orderId') || ''
-  if (cursor && !objectId.test(cursor) || orderId && !objectId.test(orderId)) taskFailure('Некорректный идентификатор задачи')
+  const sortByDue = params.get('sort') === 'due'
+  if (cursor && !sortByDue && !objectId.test(cursor) || orderId && !objectId.test(orderId)) taskFailure('Некорректный идентификатор задачи')
   const instant = params.get('now') ? parseDate(params.get('now')) : new Date(now)
   let dayFrom = params.get('dayFrom') ? parseDate(params.get('dayFrom')) : null
   let dayTo = params.get('dayTo') ? parseDate(params.get('dayTo')) : null
   if (Boolean(dayFrom) !== Boolean(dayTo) || dayFrom && (+dayTo - +dayFrom < 20 * 3600000 || +dayTo - +dayFrom > 28 * 3600000)) taskFailure('Укажите границы одного дня для фильтра задач')
   if (filter === 'today' && !dayFrom) {
     // Older callers may omit local-day bounds; use the company's calendar day.
-    let parts
-    try { parts = partyTaskZonedParts(instant, timeZone) }
-    catch { timeZone = 'Europe/Moscow'; parts = partyTaskZonedParts(instant, timeZone) }
-    dayFrom = partyTaskLocalToUtc({ year: parts.year, month: parts.month, day: parts.day }, timeZone)
-    const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1))
-    dayTo = partyTaskLocalToUtc({ year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() }, timeZone)
+    const { start, end } = getPartyDayBounds(instant, timeZone)
+    dayFrom = start
+    dayTo = end
   }
-  return { filter, scope, status, search, cursor: cursor.toLowerCase(), orderId: orderId.toLowerCase(), now: instant, dayFrom, dayTo }
+  return { filter, scope, status, search, sortByDue, cursor: cursor.toLowerCase(), orderId: orderId.toLowerCase(), now: instant, dayFrom, dayTo }
 }
 
 export const buildPartyTaskQueryFilter = (query, context) => {

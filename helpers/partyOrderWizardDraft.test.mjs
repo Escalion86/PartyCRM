@@ -25,6 +25,19 @@ test('a contact lead is recoverable without a type, address or event date', () =
   assert.deepEqual(decodePartyOrderWizardDraft(scope, encodePartyOrderWizardDraft(scope, value, now), now), value)
 })
 
+test('draft recovery preserves an actual advance date or a cleared date field', () => {
+  const value = snapshot()
+  value.step = value.reachedStep = STEP.finance
+  value.initialPayment.amount = '500'
+  for (const localDateTime of [undefined, '2026-12-05T00:15', '']) {
+    value.initialPayment.localDateTime = localDateTime
+    const restored = decodePartyOrderWizardDraft(scope, encodePartyOrderWizardDraft(scope, value, now), now)
+    assert.equal(restored.initialPayment.localDateTime, localDateTime)
+  }
+  value.initialPayment.localDateTime = { year: 2026 }
+  assert.equal(decodePartyOrderWizardDraft(scope, encodePartyOrderWizardDraft(scope, value, now), now), null)
+})
+
 test('unfinished service choices survive reload and malformed option IDs are rejected', () => {
   const value = snapshot()
   value.step = value.reachedStep = STEP.services

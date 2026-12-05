@@ -1,3 +1,5 @@
+import { formatPartyLocalDateTime } from '../../../helpers/partyWorkingSchedule.js'
+
 export const ticketControl =
   'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:cursor-default disabled:bg-slate-50 disabled:text-slate-500'
 export const ticketButton =
@@ -24,20 +26,18 @@ export const ticketKopecks = (value) => {
   const amount = Number(rubles) * 100 + Number(cents.padEnd(2, '0'))
   return Number.isSafeInteger(amount) ? amount : null
 }
-export const ticketDate = (value) =>
+export const ticketDate = (value, timeZone) =>
   value && Number.isFinite(+new Date(value))
     ? new Date(value).toLocaleString('ru-RU', {
+        timeZone,
         day: 'numeric',
         month: 'long',
         hour: '2-digit',
         minute: '2-digit',
       })
     : 'Без фиксированного времени'
-export const ticketLocalDate = (value) => {
+export const ticketLocalDate = (value, timeZone) => {
   if (!value || !Number.isFinite(+new Date(value))) return ''
-  const date = new Date(value)
-  return new Date(+date - date.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16)
+  return formatPartyLocalDateTime(value, timeZone)
 }
 export const ticketId = (value) => String(value?._id || value || '')

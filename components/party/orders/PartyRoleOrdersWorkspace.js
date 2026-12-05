@@ -4,6 +4,7 @@ import { isPartyCompanyModuleEnabled } from '@helpers/partyCompanyModules'
 import dynamic from 'next/dynamic'
 import Modal from '@components/Modal'
 import { PARTY_ORDER_SORT_OPTIONS } from '@helpers/partyOrderBooking'
+import { getPartyDayBounds, normalizePartyWorkingTimeZone, partyDateInZone } from '@helpers/partyWorkingSchedule'
 import {
   useCallback,
   useEffect,
@@ -118,9 +119,10 @@ const emptyOptions = {
   context: null,
 }
 const money = (value) => Number(value || 0).toLocaleString('ru-RU') + ' ₽'
-const dateText = (value) =>
+const dateText = (value, timeZone) =>
   value && Number.isFinite(+new Date(value))
     ? new Date(value).toLocaleString('ru-RU', {
+        timeZone,
         day: '2-digit',
         month: 'long',
         hour: '2-digit',
@@ -164,6 +166,7 @@ function RoleOrderEditor({
   initialTab = 'main',
 }) {
   const context = options.context
+  const timeZone = normalizePartyWorkingTimeZone(context?.company?.settings?.timeZone, 'Asia/Krasnoyarsk')
   const existing = Boolean(order._id)
   const [draft, setDraft] = useState(() => createPartyRoleOrderDraft(order))
   const [bookingOpen, setBookingOpen] = useState(false)
@@ -412,6 +415,26 @@ function RoleOrderEditor({
       setBusy(false)
     }
   }
+
+  const confirmOrder = async () => {
+    if (busy || saving.current || dirty) return
+    saving.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const result = await apiJson(`/api/party/orders/${order._id}`, {
+        method: 'PATCH',
+        headers: { 'x-partycrm-company-id': companyId },
+        body: JSON.stringify({ status: 'active', expectedUpdatedAt: order.updatedAt }),
+      })
+      onSaved(result.data, result.accessChanged || !result.data)
+    } catch (cause) {
+      setError(cause.message || 'Не удалось подтвердить заказ.')
+    } finally {
+      saving.current = false
+      setBusy(false)
+    }
+  }
   const tabs = [
     { id: 'main', title: 'Основное', show: true },
     { id: 'brief', title: 'Бриф', show: visible('eventBrief') },
@@ -496,10 +519,10 @@ function RoleOrderEditor({
   const showEnd = visible('dateEnd')
   const startDate = showStart && draft.eventDate ? new Date(draft.eventDate) : null
   const endDate = showEnd && draft.dateEnd ? new Date(draft.dateEnd) : null
-  const start = startDate && Number.isFinite(+startDate) ? dateText(startDate) : ''
-  const end = endDate && Number.isFinite(+endDate) ? dateText(endDate) : ''
-  const sameDay = start && end && startDate.toDateString() === endDate.toDateString()
-  const endTime = sameDay ? endDate.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : end
+  const start = startDate && Number.isFinite(+startDate) ? dateText(startDate, timeZone) : ''
+  const end = endDate && Number.isFinite(+endDate) ? dateText(endDate, timeZone) : ''
+  const sameDay = start && end && partyDateInZone(startDate, timeZone) === partyDateInZone(endDate, timeZone)
+  const endTime = sameDay ? endDate.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone }) : end
   const timeSummary = [start, endTime].filter(Boolean).join(' — ')
   const placeLabel = visible('placeType') && { company_location: 'На площадке', client_address: 'На выезде' }[placeType]
   const parameterSummary = [
@@ -684,6 +707,9 @@ function RoleOrderEditor({
               {statuses[order.status] || order.status}
             </span>
           ) : null}
+          {showStatus && order.status === 'draft' && can('orders.status', 'edit') && (
+            <button type="button" className={button} disabled={busy || dirty} onClick={confirmOrder}>Подтвердить заказ</button>
+          )}
           {nextStages.length ? (
             <label className="inline-flex max-w-full items-center gap-2 text-sm text-slate-700">
               Этап
@@ -1322,7 +1348,14 @@ function RoleOrderEditor({
                     unsaved={changes.dirty || contractAmountInvalid}
                   />
                 ) : null}
-                <PartyPaymentExpectationsPanel companyId={companyId} order={order} context={context} disabled={busy || changes.dirty || Object.entries(reportDirty).some(([key, value]) => key !== 'expectations' && value)} onSaved={onSaved} onDirtyChange={dirtyExpectations} />
+                <PartyPaymentExpectationsPanel
+                  companyId={companyId}
+                  order={order}
+                  context={context}
+                  disabled={busy || changes.dirty || Object.entries(reportDirty).some(([key, value]) => key !== 'expectations' && value)}
+                  onSaved={(record) => onSaved(record, false, 'finance', 'Платёж записан.')}
+                  onDirtyChange={dirtyExpectations}
+                />
                 <PartyRoleOrderPayments
                   companyId={companyId}
                   order={order}
@@ -1338,7 +1371,7 @@ function RoleOrderEditor({
                       ([key, value]) => key !== 'payments' && value
                     )
                   }
-                  onSaved={onSaved}
+                  onSaved={(record) => onSaved(record, false, 'finance', 'Операция записана.')}
                   onDirtyChange={dirtyPayments}
                 />
                 {textField(
@@ -1375,6 +1408,15 @@ function RoleOrderEditor({
                             : 'Расход'}
                           : {money(transaction.amount)} · Исполнена
                         </span>
+                        {transaction.date ? (
+                          <time className="block text-slate-500" dateTime={transaction.date}>
+                            {new Date(transaction.date).toLocaleString('ru-RU', {
+                              timeZone: context.company?.settings?.timeZone || 'Asia/Krasnoyarsk',
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })}
+                          </time>
+                        ) : null}
                         {transaction.comment ? (
                           <p className="break-words text-slate-500">
                             {transaction.comment}
@@ -1679,7 +1721,9 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
   const effectiveSearch = searchable ? search : ''
   const sortOptions = PARTY_ORDER_SORT_OPTIONS.filter((option) => !option.resource || can(option.resource))
   const effectiveSortBy = sortOptions.some((option) => option.value === sortBy) ? sortBy : 'created_desc'
-  const now = new Date()
+  const timeZone = normalizePartyWorkingTimeZone(context?.company?.settings?.timeZone, 'Asia/Krasnoyarsk')
+  const { start: todayStart, end: todayEnd } = getPartyDayBounds(new Date(), timeZone)
+  const fallsToday = (value) => Boolean(value) && +new Date(value) >= +todayStart && +new Date(value) < +todayEnd
   const list = usePartyOrderList({
     companyId,
     enabled: Boolean(context) && can('orders') && effectiveView !== 'board',
@@ -1688,16 +1732,8 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
     stageId: effectiveStageFilter,
     quick: effectiveQuickFilter,
     sortBy: effectiveSortBy,
-    todayFrom: new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate()
-    ).toISOString(),
-    todayTo: new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + 1
-    ).toISOString(),
+    todayFrom: todayStart.toISOString(),
+    todayTo: todayEnd.toISOString(),
     refreshKey: calendarRevision,
   })
   const boardStages = useMemo(
@@ -1711,8 +1747,8 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
     stageIds: boardStages.map((stage) => stage.id),
     search: effectiveSearch,
     quick: effectiveQuickFilter,
-    todayFrom: new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString(),
-    todayTo: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString(),
+    todayFrom: todayStart.toISOString(),
+    todayTo: todayEnd.toISOString(),
     refreshKey: calendarRevision,
   })
   useLayoutEffect(() => {
@@ -1875,7 +1911,7 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
     setEditorMode('details')
     setOverviewVisible(false)
   }
-  const saved = (order, accessChanged, nextTab) => {
+  const saved = (order, accessChanged, nextTab, noticeText) => {
     dirtyChanged(false)
     if (accessChanged) {
       returnFocusRequested.current = true
@@ -1885,9 +1921,10 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
       setNotice({ text: 'Заказ передан. На текущем этапе он доступен другим сотрудникам.' })
     } else {
       selectedId.current = String(order._id)
-      if (nextTab === 'proposals') setInitialEditorTab(nextTab)
+      if (nextTab === 'proposals' || nextTab === 'finance') setInitialEditorTab(nextTab)
       setSelected(order)
-      setNotice({ text: 'Заказ сохранён.' })
+      const orderNotice = can('orders.status') && statuses[order.status] ? `Заказ сохранён. Статус «${statuses[order.status]}».` : 'Заказ сохранён.'
+      setNotice({ text: noticeText || orderNotice })
     }
     setCalendarRevision((value) => value + 1)
     load({ refreshSelection: !accessChanged })
@@ -1966,12 +2003,11 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
       if (current === transitionGeneration.current) setBoardPending('')
     }
   }
-  const today = new Date().toDateString()
   const matchesQuickFilter = (order) =>
     effectiveQuickFilter === 'all' ||
     (effectiveQuickFilter === 'today' &&
       order.eventDate &&
-      new Date(order.eventDate).toDateString() === today) ||
+      fallsToday(order.eventDate)) ||
     (effectiveQuickFilter === 'tasks' &&
       Number(order.taskSummary?.openCount || 0) > 0) ||
     (effectiveQuickFilter === 'undated' &&
@@ -1989,7 +2025,7 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
                   .toLowerCase()
                   .includes(effectiveSearch.trim().toLowerCase())) &&
               (effectiveQuickFilter !== 'today' ||
-                new Date(order.eventDate).toDateString() === today)
+                fallsToday(order.eventDate))
             )
           if (!matchesQuickFilter(order)) return false
           if (
@@ -2054,6 +2090,7 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
         >
           Заказы
         </h1>
+        {canCalendar && effectiveView !== 'calendar' && <span className="text-sm text-slate-600">Время компании · {timeZone}</span>}
         <div className="flex flex-wrap gap-2">
           {can('orders', 'create') ? (
             <button
@@ -2378,7 +2415,7 @@ function CompanyRoleOrders({ companyId, canSwitchOrderMode, initialOrderId = '' 
                   </p>
                   {can('orders.eventDate') ? (
                     <p className="text-sm text-slate-600">
-                      {dateText(order.eventDate)}
+                      {dateText(order.eventDate, timeZone)}
                     </p>
                   ) : null}
                   {can('orders.client.name') && order.client?.name ? (

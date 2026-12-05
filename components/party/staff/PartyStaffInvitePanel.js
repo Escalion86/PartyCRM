@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
 
 const statusLabels = {
@@ -25,6 +25,7 @@ export default function PartyStaffInvitePanel({ staffId, activeCompanyId }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState('')
+  const inFlight = useRef(false)
 
   const requestOptions = (options = {}) => ({
     ...options,
@@ -43,25 +44,34 @@ export default function PartyStaffInvitePanel({ staffId, activeCompanyId }) {
     }
 
     setOpen(true)
-    if (!inviteUrl) await createInvite(event)
+    await loadInvite(event)
   }
 
-  const createInvite = async (event) => {
+  const loadInvite = async (event, { replaceId = '', createIfInactive = false } = {}) => {
     event.stopPropagation()
+    if (inFlight.current) return
+    inFlight.current = true
     setLoading(true)
     setError('')
     setCopied('')
     try {
-      const response = await apiJson(
-        `/api/party/staff/${staffId}/invite`,
-        requestOptions({ method: 'POST' })
-      )
+      const url = `/api/party/staff/${staffId}/invite`
+      const existing = !replaceId && await apiJson(url, requestOptions({ cache: 'no-store' }))
+      const useExisting = existing?.data && (!createIfInactive || existing.data.status === 'active')
+      const response = useExisting ? existing : await apiJson(url, requestOptions({
+        method: 'POST',
+        headers: replaceId ? { 'x-replace-invite-id': replaceId } : {},
+      }))
       setInvite(response.data ?? null)
-      setInviteUrl(response.data?.inviteUrl || '')
-      setShare(response.data?.share ?? null)
+      const keepLocalLink = !response.data?.inviteUrl && response.data?.status === 'active' && response.data._id === invite?._id
+      if (!keepLocalLink) {
+        setInviteUrl(response.data?.inviteUrl || '')
+        setShare(response.data?.share ?? null)
+      }
     } catch (requestError) {
-      setError(requestError.message || 'Не удалось создать приглашение')
+      setError(requestError.message || 'Не удалось загрузить приглашение')
     } finally {
+      inFlight.current = false
       setLoading(false)
     }
   }
@@ -73,7 +83,7 @@ export default function PartyStaffInvitePanel({ staffId, activeCompanyId }) {
     try {
       await apiJson(
         `/api/party/staff/${staffId}/invite`,
-        requestOptions({ method: 'DELETE' })
+        requestOptions({ method: 'DELETE', headers: { 'x-revoke-invite-id': invite._id } })
       )
       setInvite((current) =>
         current ? { ...current, status: 'revoked' } : current
@@ -111,7 +121,7 @@ export default function PartyStaffInvitePanel({ staffId, activeCompanyId }) {
         className="cursor-pointer rounded-md border border-sky-200 bg-white px-3 py-1.5 text-xs font-semibold text-sky-700 transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-60"
       >
         {loading
-          ? 'Создаём приглашение...'
+          ? 'Проверяем приглашение…'
           : open
             ? 'Скрыть приглашение'
             : 'Пригласить в систему'}
@@ -120,7 +130,7 @@ export default function PartyStaffInvitePanel({ staffId, activeCompanyId }) {
       {open ? (
         <div className="mt-2 grid gap-2 rounded-xl border border-sky-100 bg-sky-50/60 p-3 text-sm">
           {loading ? <p className="text-slate-500">Загрузка...</p> : null}
-          {error ? <p className="text-red-600">{error}</p> : null}
+          {error ? <p role="alert" className="text-red-600">{error}</p> : null}
           {!loading && invite ? (
             <div className="grid gap-1 text-slate-600">
               <span className="font-semibold text-slate-800">
@@ -192,10 +202,14 @@ export default function PartyStaffInvitePanel({ staffId, activeCompanyId }) {
               <button
                 type="button"
                 disabled={loading}
-                onClick={createInvite}
+                onClick={(event) => {
+                  if (window.confirm('Перевыпустить ссылку? Прежняя ссылка сразу перестанет работать.')) {
+                    loadInvite(event, { replaceId: invite._id })
+                  }
+                }}
                 className="cursor-pointer rounded-md border border-sky-200 bg-white px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50"
               >
-                Перевыпустить
+                Перевыпустить ссылку
               </button>
               <button
                 type="button"
@@ -206,6 +220,13 @@ export default function PartyStaffInvitePanel({ staffId, activeCompanyId }) {
                 Отменить
               </button>
             </div>
+          ) : null}
+          {['revoked', 'expired'].includes(invite?.status) ? (
+            <button type="button" disabled={loading}
+              onClick={(event) => loadInvite(event, { createIfInactive: true })}
+              className="w-fit cursor-pointer rounded-md border border-sky-200 bg-white px-3 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-50">
+              Создать новую ссылку
+            </button>
           ) : null}
           {!inviteUrl && invite?.status === 'active' ? (
             <p className="text-xs text-slate-500">

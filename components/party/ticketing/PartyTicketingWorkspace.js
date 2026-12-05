@@ -147,6 +147,7 @@ function CompanyTicketing({ companyId, initialSessionId, timeZone }) {
           <div hidden={effectiveTab !== 'sell'}>
             {caps.sell && visited.includes('sell') ? (
               <TicketSaleForm
+                timeZone={timeZone}
                 companyId={companyId}
                 catalog={data}
                 revision={catalog.revision}

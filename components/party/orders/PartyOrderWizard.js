@@ -14,7 +14,12 @@ import {
   isPartyServiceAvailable,
 } from '@helpers/partyOrderBooking'
 import { normalizePartyPaymentExpectation } from '@helpers/partyPaymentExpectations'
-import { partyZonedParts, partyDateAtTime } from '@helpers/partyWorkingSchedule'
+import {
+  formatPartyLocalDateTime,
+  parsePartyLocalDateTime,
+  partyDateAtTime,
+  partyZonedParts,
+} from '@helpers/partyWorkingSchedule'
 import usePartyUnsavedChanges, {
   requestPartyLeave,
 } from '@components/party/navigation/usePartyUnsavedChanges'
@@ -674,6 +679,28 @@ function Wizard({
         }
       }
     }
+    let advance
+    if (!unresolved && !existing && initialPayment.amount !== '') {
+      try {
+        advance = {
+          amount: initialPayment.amount,
+          paymentMethod: initialPayment.paymentMethod,
+          date: parsePartyLocalDateTime(
+            initialPayment.localDateTime ?? formatPartyLocalDateTime(new Date(), timeZone),
+            timeZone
+          ),
+        }
+      } catch (cause) {
+        reportValidation(STEP.finance, cause.message)
+        requestAnimationFrame(() => {
+          const field = stepSection.current?.querySelector('[data-initial-payment-date]')
+          if (!field) return
+          field.closest('details').open = true
+          field.focus()
+        })
+        return
+      }
+    }
     try {
       if (!unresolved && calculationError) throw new Error(calculationError)
       if (!unresolved)
@@ -750,7 +777,7 @@ function Wizard({
               initialExpectations: expectations.map(
                 ({ localId: _local, ...payment }) => payment
               ),
-              ...(initialPayment.amount !== '' ? { initialPayment } : {}),
+              ...(advance ? { initialPayment: advance } : {}),
             }),
       }
       if (!existing && !attempt.current)
@@ -931,6 +958,12 @@ function Wizard({
           )}
         </div>
       </div>
+      {!existing && !leadMode && !unresolved && (
+        <p className="text-xs text-slate-700">
+          Чтобы записать заявку в CRM, заполните обязательные параметры выбранных мест и услуг и проверьте указанное время.
+          {recovery.storageState === 'saved' && ' Пока черновик сохранён только в этой вкладке.'}
+        </p>
+      )}
       {recovery.storageState === 'unavailable' ? (
         <p role="status" className="text-xs text-slate-600">
           Автосохранение в этой вкладке недоступно. Сохраните заявку перед уходом.
@@ -1577,7 +1610,14 @@ function Wizard({
                 </p>
               ) : null}
               {!existing && can('finance.payments', 'edit') ? (
-                <details className="rounded-lg border border-slate-200 px-3">
+                <details
+                  className="rounded-lg border border-slate-200 px-3"
+                  onToggle={(event) => {
+                    if (!event.currentTarget.open || initialPayment.localDateTime !== undefined) return
+                    const localDateTime = formatPartyLocalDateTime(new Date(), timeZone)
+                    setInitialPayment((current) => ({ ...current, localDateTime }))
+                  }}
+                >
                   <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-slate-800">
                     Записать полученный аванс
                     {initialPayment.amount !== '' ? (
@@ -1611,6 +1651,21 @@ function Wizard({
                         <option value="cash">Наличные</option>
                         <option value="account">Расчётный счёт</option>
                       </select>
+                    </label>
+                    <label className="min-w-0 text-sm">
+                      Дата и время получения
+                      <input
+                        data-initial-payment-date
+                        type="datetime-local"
+                        required={initialPayment.amount !== ''}
+                        className={input}
+                        value={initialPayment.localDateTime ?? ''}
+                        onChange={(event) =>
+                          setInitialPayment({ ...initialPayment, localDateTime: event.target.value })
+                        }
+                        {...fieldError(STEP.finance)}
+                      />
+                      <span className="mt-1 block text-xs text-slate-600">По времени компании</span>
                     </label>
                   </div>
                 </details>

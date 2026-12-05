@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server'
 import dbConnect from '@server/dbConnect'
 import PhoneConfirms from '@models/PhoneConfirms'
 import {
+  createPartyRegistrationToken,
+  hashPartyRegistrationToken,
+  setPartyRegistrationCookie,
+} from '@server/partyRegistrationAttempt'
+import {
   findPartyUserByPhone,
   getExpiresAt,
   isValidNormalizedPhone,
@@ -78,6 +83,7 @@ export const POST = async (req) => {
 
   const now = new Date()
   const expiresAt = getExpiresAt()
+  const registrationToken = flow === 'register' ? createPartyRegistrationToken() : null
 
   await PhoneConfirms.findOneAndUpdate(
     { phone, flow },
@@ -94,12 +100,13 @@ export const POST = async (req) => {
         lastCheckAt: null,
         expiresAt,
         updatedAt: now,
+        ...(registrationToken && { registrationAttemptHash: hashPartyRegistrationToken(registrationToken) }),
       },
     },
     { returnDocument: 'after', upsert: true }
   )
 
-  return NextResponse.json(
+  const response = NextResponse.json(
     {
       success: true,
       data: {
@@ -111,4 +118,5 @@ export const POST = async (req) => {
     },
     { status: 200 }
   )
+  return registrationToken ? setPartyRegistrationCookie(response, registrationToken) : response
 }

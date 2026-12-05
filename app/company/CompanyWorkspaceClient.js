@@ -425,6 +425,7 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
   const [orderFilter, setOrderFilter] = useState('all')
   const [orderViewMode, setOrderViewMode] = useState('list')
   const [clientSearch, setClientSearch] = useState('')
+  const [orderSaveNotice, setOrderSaveNotice] = useState(null)
   const [financeExportFrom, setFinanceExportFrom] = useState('')
   const [financeExportTo, setFinanceExportTo] = useState('')
   const [creatingCallOrderId, setCreatingCallOrderId] = useState('')
@@ -1910,6 +1911,9 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
         {(section === 'orders' || section === 'orders-past') && (
           <>
             {/* Header with filters and actions (orders/past) */}
+            {orderSaveNotice?.companyId === activeCompanyId && (
+              <p role="status" className="mb-3 rounded-lg bg-sky-50 p-3 text-sm text-sky-900">{orderSaveNotice.text}</p>
+            )}
             <div className="mb-4 md:mb-6">
               <div className="flex flex-col gap-2">
                 {/* Top row: title + actions */}
@@ -2078,20 +2082,6 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
 
         {section === 'clients' && (
           <>
-            <div className="mb-6 flex justify-end">
-              <button
-                type="button"
-                className="cursor-pointer rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700"
-                onClick={() => {
-                  setClientDraft(EMPTY_PARTY_CLIENT)
-                  setEditingClientId('')
-                  setSimilarClients([])
-                  setActiveModal('client')
-                }}
-              >
-                Новый клиент
-              </button>
-            </div>
             <ClientsList
               clients={clients}
               canManage={canManage}
@@ -2102,7 +2092,8 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
                 setSimilarClients([])
                 setActiveModal('client')
               }}
-              clientsCount={clients.length}
+              search={clientSearch}
+              onSearch={setClientSearch}
               onView={(client) => {
                 setClientDraft(client)
                 setEditingClientId(client._id)
@@ -2465,7 +2456,18 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
       )}
 
       {activeModal === 'order' && (
-        !orderDraft._id ? <PartyOrderWizard companyId={activeCompanyId} onClose={() => setActiveModal('')} onSaved={(order) => { setOrders((previous) => [order, ...previous]); setActiveModal('') }} /> : <OrderModal
+        !orderDraft._id ? <PartyOrderWizard
+          companyId={activeCompanyId}
+          onClose={() => setActiveModal('')}
+          onSaved={(order, accessChanged) => {
+            if (order && !accessChanged) setOrders((previous) => [order, ...previous])
+            const text = order?.status === 'draft' && !accessChanged
+              ? 'Заявка сохранена. Чтобы подтвердить заказ, откройте его меню и выберите «Изменить статус».'
+              : 'Заказ сохранён.'
+            setOrderSaveNotice({ companyId: activeCompanyId, text })
+            setActiveModal('')
+          }}
+        /> : <OrderModal
           aiAvailable={companyAccess?.allowAi === true}
           open={true}
           orderDraft={orderDraft}

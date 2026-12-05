@@ -114,10 +114,11 @@ const buildStatusStages = ({ tenantId, sources, status, sourcePath, statePath })
   ]
 }
 
-// Start from conversations so historical sources without State remain "new".
-// Joining and filtering happen before skip/limit, including for the first stage.
-export const buildPartyInboxChannelPipeline = ({ tenantId, channel, stateCollectionName, messagesCollectionName, clientCollectionName, salesStage = '', search = '', status = '', page = 0, limit = 100 }) => [
-  { $match: { tenantId, ...(channel === 'novofon' ? { provider: 'novofon' } : {}) } },
+const channelMatch = (tenantId, channel) => ({
+  $match: { tenantId, ...(channel === 'novofon' ? { provider: 'novofon' } : {}) },
+})
+
+const channelFilterStages = ({ tenantId, channel, stateCollectionName, messagesCollectionName, clientCollectionName, salesStage, search, status }) => [
   { $lookup: {
     from: stateCollectionName,
     let: { sourceId: '$_id' },
@@ -131,11 +132,50 @@ export const buildPartyInboxChannelPipeline = ({ tenantId, channel, stateCollect
   ...(salesStage ? [{ $match: { $expr: { $eq: [{ $ifNull: ['$inboxState.salesStage', 'new'] }, salesStage] } } }] : []),
   ...buildSearchStages({ tenantId, sources: [{ channel, messagesCollectionName }], clientCollectionName, search, sourcePath: '', statePath: 'inboxState.' }),
   ...buildStatusStages({ tenantId, sources: [{ channel, messagesCollectionName }], status, sourcePath: '', statePath: 'inboxState.' }),
-  { $sort: channel === 'novofon' ? { startedAt: -1, _id: -1 } : { lastMessageAt: -1, _id: -1 } },
-  { $skip: page * limit },
-  { $limit: limit + 1 },
   { $unset: '_inboxStates' },
 ]
+
+export const parsePartyInboxCursor = (value) => {
+  const match = /^(-?\d{1,16}):(vk|avito|telegram|novofon):([a-f\d]{24})$/.exec(value)
+  if (!match) return null
+  const [, milliseconds, channel, sourceId] = match
+  const date = new Date(Number(milliseconds))
+  return Number.isFinite(+date) ? { date, channel, sourceId } : null
+}
+
+// Match each channel before applying the common order and page boundary.
+export const buildPartyInboxAllPipeline = ({ tenantId, sources, stateCollectionName, clientCollectionName, salesStage, search, status, cursor, page = 0, limit = 100 }) => {
+  const filtered = Boolean(salesStage || search || status)
+  const channelPipeline = ({ channel, messagesCollectionName }) => [
+    channelMatch(tenantId, channel),
+    { $set: {
+      inboxChannel: channel,
+      inboxActivityAt: { $convert: {
+        input: { $ifNull: ['$lastMessageAt', { $ifNull: ['$startedAt', '$createdAt'] }] },
+        to: 'date', onError: new Date(0), onNull: new Date(0),
+      } },
+    } },
+    ...(cursor ? [{ $match: { $or: [
+      { inboxActivityAt: { $lt: cursor.date } },
+      { inboxActivityAt: cursor.date, inboxChannel: { $gt: cursor.channel } },
+      { inboxActivityAt: cursor.date, inboxChannel: cursor.channel, _id: { $lt: cursor.sourceId } },
+    ] } }] : []),
+    ...(filtered ? channelFilterStages({ tenantId, channel, stateCollectionName, messagesCollectionName, clientCollectionName, salesStage, search, status }) : []),
+    { $project: {
+      _id: 1, inboxChannel: 1, inboxActivityAt: 1, inboxState: 1, inboxIncomingToken: 1,
+      clientId: 1, orderId: 1, linkedClientId: 1, linkedOrderId: 1, clientName: 1,
+      lastMessageText: 1, lastMessageAt: 1, startedAt: 1, createdAt: 1, phone: 1, direction: 1, aiSummary: 1,
+    } },
+  ]
+
+  return [
+    ...channelPipeline(sources[0]),
+    ...sources.slice(1).map((source) => ({ $unionWith: { coll: source.collectionName, pipeline: channelPipeline(source) } })),
+    { $sort: { inboxActivityAt: -1, inboxChannel: 1, _id: -1 } },
+    ...(cursor || !page ? [] : [{ $skip: page * limit }]),
+    { $limit: limit + 1 },
+  ]
+}
 
 // Source existence and tenant ownership are checked before pagination. Historical
 // conversations without an inbox state/deadline cannot be inferred by this query.

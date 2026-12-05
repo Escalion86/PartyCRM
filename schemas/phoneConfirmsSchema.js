@@ -19,6 +19,10 @@ const phoneConfirmsSchema = {
     type: String,
     default: '',
   },
+  registrationAttemptHash: {
+    type: String,
+    select: false,
+  },
   confirmed: {
     type: Boolean,
     default: false,

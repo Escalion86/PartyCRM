@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import getPartyMembershipContext from '@server/getPartyMembershipContext'
+import { normalizePartyWorkingTimeZone } from '@helpers/partyWorkingSchedule'
 import { canPartyAccess } from '@helpers/partyRolePermissions'
 import { uniquePartyCompanyMemberships } from '@helpers/uniquePartyCompanyMemberships'
 import PartyTicketingWorkspace from '@components/party/ticketing/PartyTicketingWorkspace'
@@ -27,7 +28,7 @@ export default async function TicketingPage({ searchParams }) {
   ).map((membership) => ({
     id: String(membership.tenantId),
     title: membership.company?.title || 'Компания',
-    timeZone: membership.company?.settings?.timeZone || 'Asia/Krasnoyarsk',
+    timeZone: normalizePartyWorkingTimeZone(membership.company?.settings?.timeZone, 'Asia/Krasnoyarsk'),
   }))
   const query = await searchParams
   const initialCompanyId = companies.some(

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import sanitizeHtml from 'sanitize-html'
 import * as taskHelpers from '../helpers/partyTasks.js'
+import { normalizePartyWorkingTimeZone } from '../helpers/partyWorkingSchedule.js'
 import { canPartyAccess, buildPartyOrderAccessFilter } from '../helpers/partyRolePermissions.js'
 import { resolvePartyRequestContext } from './partyApiCore.js'
 
@@ -78,7 +79,7 @@ function fixture(tables = {}, options = {}) {
     finally { release() }
   }
   const deps = {
-    ...taskHelpers, createHash, randomUUID, sanitizeHtml, canPartyAccess, buildPartyOrderAccessFilter,
+    ...taskHelpers, normalizePartyWorkingTimeZone, createHash, randomUUID, sanitizeHtml, canPartyAccess, buildPartyOrderAccessFilter,
     NextResponse: { json: (body, options) => ({ status: options?.status || 200, body }) },
     partyError: (status, code, message) => ({ status, body: { success: false, error: { code, message } } }),
     getPartyRequestContext: async ({ req }) => ({ context: req.context || owner }),

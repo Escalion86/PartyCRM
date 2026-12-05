@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { compileFunction } from 'node:vm'
 import { uniquePartyCompanyMemberships } from '../helpers/uniquePartyCompanyMemberships.js'
 import { canPartyAccess } from '../helpers/partyRolePermissions.js'
+import { normalizePartyWorkingTimeZone } from '../helpers/partyWorkingSchedule.js'
 import {
   buildPartyDeveloperMemberships,
   buildPartyMembership,
@@ -146,6 +147,7 @@ const pageFor = async (route) => {
   ) => {
     const dependencies = {
       uniquePartyCompanyMemberships,
+      normalizePartyWorkingTimeZone,
       canPartyAccess,
       redirect: (url) => {
         throw Object.assign(new Error(`Redirect to ${url}`), { url })

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import ContactsIconsButtons from '@components/ContactsIconsButtons'
 import Modal from '@components/Modal'
@@ -41,7 +41,7 @@ const formatDateTime = (value) => {
 const formatMoney = (value) => `${Number(value || 0).toLocaleString('ru-RU')} ₽`
 
 const confirmationLabels = {
-  pending: 'Ждет подтверждения',
+  pending: 'Ожидает ответа',
   confirmed: 'Участие подтверждено',
   declined: 'Участие отклонено',
   done: 'Выполнено',
@@ -49,7 +49,7 @@ const confirmationLabels = {
 
 const statusFilters = [
   { value: 'all', label: 'Все' },
-  { value: 'pending', label: 'Ожидают' },
+  { value: 'pending', label: 'Ожидают ответа' },
   { value: 'confirmed', label: 'Подтверждены' },
   { value: 'done', label: 'Выполнены' },
   { value: 'declined', label: 'Отклонены' },
@@ -318,13 +318,22 @@ const PerformerOrderViewModal = ({ order, onClose }) => {
 
 export default function PerformerWorkspaceClient() {
   const [orders, setOrders] = useState([])
+  const [companyOptions, setCompanyOptions] = useState([])
+  const [requestedPage, setRequestedPage] = useState(1)
+  const [nextPage, setNextPage] = useState(null)
+  const [ordersLoading, setOrdersLoading] = useState(true)
+  const [ordersError, setOrdersError] = useState('')
+  const [ordersRefresh, setOrdersRefresh] = useState(0)
+  const orderRequest = useRef(null)
   const [linkRequests, setLinkRequests] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [savingOrderId, setSavingOrderId] = useState('')
+  const [savingOrders, setSavingOrders] = useState({})
+  const pendingOrders = useRef(new Set())
+  const [assignmentNotice, setAssignmentNotice] = useState('')
   const [savingLinkRequestId, setSavingLinkRequestId] = useState('')
   const [error, setError] = useState('')
   const [companyFilter, setCompanyFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
+  const currentStatusFilter = useRef('all')
   const [pushAvailable, setPushAvailable] = useState(false)
   const [pushPermission, setPushPermission] = useState('default')
   const [pushBusy, setPushBusy] = useState(false)
@@ -338,30 +347,71 @@ export default function PerformerWorkspaceClient() {
     []
   )
 
-  const loadData = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const [ordersResponse, linkRequestsResponse] = await Promise.all([
-        apiJson('/api/party/performer/orders', {
-          cache: 'no-store',
-        }),
-        apiJson('/api/party/performer/link-requests', {
-          cache: 'no-store',
-        }),
-      ])
-      setOrders(ordersResponse.data ?? [])
-      setLinkRequests(linkRequestsResponse.data ?? [])
-    } catch (loadError) {
-      setError(loadError.message || 'Не удалось загрузить кабинет исполнителя')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  useEffect(() => {
+    const request = new AbortController()
+    orderRequest.current = request
+    const params = new URLSearchParams({
+      confirmationStatus: statusFilter,
+      page: String(requestedPage),
+      limit: '30',
+    })
+    if (companyFilter !== 'all') params.set('companyId', companyFilter)
+
+    apiJson(`/api/party/performer/orders?${params}`, {
+      cache: 'no-store',
+      signal: request.signal,
+    }).then((response) => {
+      if (request.signal.aborted) return
+      const received = response.data ?? []
+      setOrders((previous) => {
+        if (requestedPage === 1) return received
+        return [...new Map([...previous, ...received].map((order) => [String(order._id), order])).values()]
+      })
+      setCompanyOptions(response.companies ?? [])
+      setNextPage(response.nextPage ?? null)
+    }).catch((failure) => {
+      if (!request.signal.aborted) setOrdersError(failure.message || 'Не удалось загрузить назначения')
+    }).finally(() => {
+      if (orderRequest.current === request) orderRequest.current = null
+      if (!request.signal.aborted) setOrdersLoading(false)
+    })
+    return () => request.abort()
+  }, [companyFilter, statusFilter, requestedPage, ordersRefresh])
 
   useEffect(() => {
-    loadData()
-  }, [loadData])
+    const request = new AbortController()
+    apiJson('/api/party/performer/link-requests', { cache: 'no-store', signal: request.signal })
+      .then((response) => {
+        if (!request.signal.aborted) setLinkRequests(response.data ?? [])
+      })
+      .catch((failure) => {
+        if (!request.signal.aborted) setError(failure.message || 'Не удалось загрузить запросы на привязку')
+      })
+    return () => request.abort()
+  }, [])
+
+  const prepareOrdersLoad = () => {
+    orderRequest.current?.abort()
+    setOrdersLoading(true)
+    setOrdersError('')
+  }
+
+  const refreshOrders = (restart = false) => {
+    prepareOrdersLoad()
+    if (restart) setRequestedPage(1)
+    setOrdersRefresh((value) => value + 1)
+  }
+
+  const changeOrderFilters = ({ company = companyFilter, status = statusFilter }) => {
+    if (company === companyFilter && status === statusFilter) return
+    currentStatusFilter.current = status
+    prepareOrdersLoad()
+    setOrders([])
+    setNextPage(null)
+    setRequestedPage(1)
+    setCompanyFilter(company)
+    setStatusFilter(status)
+  }
 
   useEffect(() => {
     const available = isPushSupported()
@@ -401,54 +451,16 @@ export default function PerformerWorkspaceClient() {
     }
   }
 
-  const companyOptions = useMemo(() => {
-    const companies = new Map()
-    orders.forEach((order) => {
-      if (!order.companyId) return
-      companies.set(order.companyId, order.companyTitle || 'Компания')
-    })
-    return [...companies.entries()].map(([companyId, title]) => ({
-      companyId,
-      title,
-    }))
-  }, [orders])
-
-  const companyFilteredOrders = useMemo(() => {
-    if (companyFilter === 'all') return orders
-    return orders.filter((order) => order.companyId === companyFilter)
-  }, [companyFilter, orders])
-
-  const statusFilterCounts = useMemo(() => {
-    const counts = statusFilters.reduce(
-      (result, filter) => ({ ...result, [filter.value]: 0 }),
-      {}
-    )
-    counts.all = companyFilteredOrders.length
-    companyFilteredOrders.forEach((order) => {
-      const status = order.assignment?.confirmationStatus || 'pending'
-      counts[status] = (counts[status] || 0) + 1
-    })
-    return counts
-  }, [companyFilteredOrders])
-
-  const filteredOrders = useMemo(() => {
-    if (statusFilter === 'all') return companyFilteredOrders
-    return companyFilteredOrders.filter(
-      (order) =>
-        (order.assignment?.confirmationStatus || 'pending') === statusFilter
-    )
-  }, [companyFilteredOrders, statusFilter])
-
   const payoutTotal = useMemo(
     () =>
-      filteredOrders.reduce(
+      orders.reduce(
         (sum, order) =>
-          order.permissions?.canViewPayout === false
-            ? sum
-            : sum + Number(order.assignment?.payoutAmount || 0),
+          order.permissions?.canViewPayout === true
+            ? sum + Number(order.assignment?.payoutAmount || 0)
+            : sum,
         0
       ),
-    [filteredOrders]
+    [orders]
   )
 
   const viewingOrder = useMemo(
@@ -463,15 +475,20 @@ export default function PerformerWorkspaceClient() {
     orderId,
     staffId,
     confirmationStatus,
+    expectedConfirmationStatus,
   }) => {
-    setSavingOrderId(`${orderId}:${staffId}`)
+    const orderKey = `${orderId}:${staffId}`
+    if (pendingOrders.current.has(orderKey)) return
+    pendingOrders.current.add(orderKey)
+    setSavingOrders((previous) => ({ ...previous, [orderKey]: confirmationStatus }))
     setError('')
+    setAssignmentNotice('')
     try {
       const response = await apiJson(
         `/api/party/performer/orders/${orderId}/status`,
         {
           method: 'PATCH',
-          body: JSON.stringify({ staffId, confirmationStatus }),
+          body: JSON.stringify({ staffId, confirmationStatus, expectedConfirmationStatus }),
         }
       )
       setOrders((items) =>
@@ -487,10 +504,18 @@ export default function PerformerWorkspaceClient() {
             : order
         )
       )
+      setAssignmentNotice(confirmationLabels[response.data.confirmationStatus])
+      if (currentStatusFilter.current !== 'all' || orderRequest.current) refreshOrders(true)
     } catch (saveError) {
       setError(saveError.message || 'Не удалось обновить статус участия')
+      if (saveError.status === 409) refreshOrders(true)
     } finally {
-      setSavingOrderId('')
+      pendingOrders.current.delete(orderKey)
+      setSavingOrders((previous) => {
+        const next = { ...previous }
+        delete next[orderKey]
+        return next
+      })
     }
   }
 
@@ -505,25 +530,12 @@ export default function PerformerWorkspaceClient() {
       setLinkRequests((items) =>
         items.filter((request) => String(request._id) !== String(staffId))
       )
-      if (action === 'confirm') {
-        const ordersResponse = await apiJson('/api/party/performer/orders', {
-          cache: 'no-store',
-        })
-        setOrders(ordersResponse.data ?? [])
-      }
+      if (action === 'confirm') refreshOrders(true)
     } catch (saveError) {
       setError(saveError.message || 'Не удалось обновить запрос привязки')
     } finally {
       setSavingLinkRequestId('')
     }
-  }
-
-  if (loading) {
-    return (
-      <section className="mx-auto max-w-5xl px-5 py-10">
-        <p className="text-sm text-black/60">Загружаем заказы исполнителя...</p>
-      </section>
-    )
   }
 
   return (
@@ -539,7 +551,7 @@ export default function PerformerWorkspaceClient() {
         вашей должности.
       </p>
       {error && (
-        <div className="border-danger/30 bg-danger/10 text-danger mt-5 rounded-md border p-3 text-sm">
+        <div role="alert" className="border-danger/30 bg-danger/10 text-danger mt-5 rounded-md border p-3 text-sm">
           {error}
         </div>
       )}
@@ -633,11 +645,11 @@ export default function PerformerWorkspaceClient() {
         <div className="grid gap-px bg-sky-100 sm:grid-cols-3">
           {[
             ['Компаний', `${companyOptions.length || 0}`],
-            ['Назначено', `${filteredOrders.length} заказов`],
-            ...(filteredOrders.some(
-              (order) => order.permissions?.canViewPayout !== false
+            ['Назначений на экране', orders.length],
+            ...(orders.some(
+              (order) => order.permissions?.canViewPayout === true
             )
-              ? [['К выплате', formatMoney(payoutTotal)]]
+              ? [['Согласованные выплаты на экране', formatMoney(payoutTotal)]]
               : []),
           ].map(([title, value]) => (
             <div key={title} className="bg-white p-5">
@@ -648,13 +660,13 @@ export default function PerformerWorkspaceClient() {
         </div>
       </div>
 
-      {companyOptions.length > 1 && (
+      {(companyOptions.length > 1 || companyFilter !== 'all') && (
         <div className="mt-5">
           <label className="grid max-w-sm gap-1 text-sm">
             <span className="font-medium text-black/65">Компания</span>
             <select
               value={companyFilter}
-              onChange={(event) => setCompanyFilter(event.target.value)}
+              onChange={(event) => changeOrderFilters({ company: event.target.value })}
               className="h-10 cursor-pointer rounded-md border border-sky-100 bg-white px-3 outline-none focus:border-sky-500"
             >
               <option value="all">Все компании</option>
@@ -668,52 +680,44 @@ export default function PerformerWorkspaceClient() {
         </div>
       )}
 
-      <div className="mt-5 flex flex-wrap gap-2">
+      <div role="group" aria-label="Статус участия" className="mt-5 flex flex-wrap gap-2">
         {statusFilters.map((filter) => (
           <button
             key={filter.value}
             type="button"
-            onClick={() => setStatusFilter(filter.value)}
-            className={`cursor-pointer rounded-md border px-3 py-2 text-sm font-semibold transition-colors ${
+            aria-pressed={statusFilter === filter.value}
+            onClick={() => changeOrderFilters({ status: filter.value })}
+            className={`min-h-11 cursor-pointer rounded-md border px-3 py-2 text-sm font-semibold transition-colors ${
               statusFilter === filter.value
                 ? 'border-sky-600 bg-sky-600 text-white'
                 : 'border-sky-100 bg-white text-slate-700 hover:bg-sky-50'
             }`}
           >
             {filter.label}
-            <span
-              className={`ml-2 ${
-                statusFilter === filter.value
-                  ? 'text-white/80'
-                  : 'text-slate-400'
-              }`}
-            >
-              {statusFilterCounts[filter.value] || 0}
-            </span>
           </button>
         ))}
       </div>
+      <p role="status" className={assignmentNotice ? 'mt-3 text-sm text-emerald-800' : 'sr-only'}>
+        {assignmentNotice}
+      </p>
 
-      <div className="mt-6 grid gap-3">
-        {orders.length === 0 && (
+      <div className="mt-6 grid gap-3" aria-busy={ordersLoading}>
+        {!ordersLoading && !ordersError && !nextPage && orders.length === 0 && (
           <div className="rounded-lg border border-sky-100 bg-white p-5 shadow-sm shadow-sky-950/5">
             <p className="text-sm text-black/60">
-              Назначенных заказов пока нет.
+              {companyFilter === 'all' && statusFilter === 'all'
+                ? 'Назначенных заказов пока нет.'
+                : 'По выбранным фильтрам назначений нет.'}
             </p>
           </div>
         )}
-        {orders.length > 0 && filteredOrders.length === 0 && (
-          <div className="rounded-lg border border-sky-100 bg-white p-5 shadow-sm shadow-sky-950/5">
-            <p className="text-sm text-black/60">
-              По выбранным фильтрам назначенных заказов нет.
-            </p>
-          </div>
-        )}
-        {filteredOrders.map((order) => {
+        {orders.map((order) => {
           const confirmationStatus =
             order.assignment?.confirmationStatus || 'pending'
           const orderKey = `${order._id}:${order.staffId}`
-          const isSaving = savingOrderId === orderKey
+          const savingStatus = savingOrders[orderKey]
+          const canChangeAssignment = order.permissions?.canChangeAssignment !== false &&
+            !['closed', 'canceled'].includes(order.status)
           const hasStarted = isOrderStarted(order)
           return (
             <div
@@ -784,9 +788,9 @@ export default function PerformerWorkspaceClient() {
                   ) : null}
                 </div>
                 <div className="sm:text-right">
-                  {order.permissions?.canViewPayout !== false && (
+                  {order.permissions?.canViewPayout === true && (
                     <>
-                      <p className="text-sm text-black/55">Выплата</p>
+                      <p className="text-sm text-black/55">Согласованная выплата</p>
                       <p className="text-2xl font-semibold">
                         {formatMoney(order.assignment?.payoutAmount)}
                       </p>
@@ -816,39 +820,57 @@ export default function PerformerWorkspaceClient() {
                         Отчёт
                       </button>
                     )}
-                    {order.permissions?.canChangeAssignment !== false &&
-                      confirmationStatus === 'pending' && (
+                    {canChangeAssignment && confirmationStatus === 'pending' && (
+                      <>
                         <button
                           type="button"
-                          disabled={isSaving}
+                          disabled={Boolean(savingStatus)}
                           onClick={() =>
                             updateConfirmationStatus({
                               orderId: order._id,
                               staffId: order.staffId,
                               confirmationStatus: 'confirmed',
+                              expectedConfirmationStatus: 'pending',
                             })
                           }
                           className={primaryButtonClass}
                         >
-                          Подтвердить участие
+                          {savingStatus === 'confirmed' ? 'Подтверждаем…' : 'Подтвердить участие'}
                         </button>
-                      )}
-                    {order.permissions?.canChangeAssignment !== false &&
+                        <button
+                          type="button"
+                          disabled={Boolean(savingStatus)}
+                          onClick={() =>
+                            updateConfirmationStatus({
+                              orderId: order._id,
+                              staffId: order.staffId,
+                              confirmationStatus: 'declined',
+                              expectedConfirmationStatus: 'pending',
+                            })
+                          }
+                          className={secondaryButtonClass}
+                        >
+                          {savingStatus === 'declined' ? 'Отправляем отказ…' : 'Отказаться от участия'}
+                        </button>
+                      </>
+                    )}
+                    {canChangeAssignment &&
                       confirmationStatus === 'confirmed' &&
                       hasStarted && (
                         <button
                           type="button"
-                          disabled={isSaving}
+                          disabled={Boolean(savingStatus)}
                           onClick={() =>
                             updateConfirmationStatus({
                               orderId: order._id,
                               staffId: order.staffId,
                               confirmationStatus: 'done',
+                              expectedConfirmationStatus: 'confirmed',
                             })
                           }
                           className={secondaryButtonClass}
                         >
-                          Отметить выполненным
+                          {savingStatus === 'done' ? 'Сохраняем…' : 'Отметить выполненным'}
                         </button>
                       )}
                   </div>
@@ -858,6 +880,30 @@ export default function PerformerWorkspaceClient() {
           )
         })}
       </div>
+      {ordersError && (
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-sm text-red-700">{ordersError}</p>
+          <button type="button" className={secondaryButtonClass} onClick={() => refreshOrders()}>
+            Повторить загрузку
+          </button>
+        </div>
+      )}
+      {ordersLoading && (
+        <p role="status" className="mt-4 text-sm text-slate-600">Загружаем назначения…</p>
+      )}
+      {nextPage && !ordersError && (
+        <button
+          type="button"
+          className={`${secondaryButtonClass} mt-4 min-h-11`}
+          disabled={ordersLoading}
+          onClick={() => {
+            prepareOrdersLoad()
+            setRequestedPage(nextPage)
+          }}
+        >
+          Показать ещё назначения
+        </button>
+      )}
       {formReportOrder && (
         <Modal
           open={true}

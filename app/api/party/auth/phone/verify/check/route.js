@@ -32,6 +32,31 @@ export const POST = async (req) => {
 
   await dbConnect()
 
+  if (Object.hasOwn(body, 'code')) {
+    const code = String(body.code ?? '').trim()
+    const fail = (status, key, message) => NextResponse.json(safeApiError(key, message, 'code'), { status })
+    if (!/^\d{4,6}$/.test(code)) return fail(400, 'INVALID_CODE', 'Введите цифры из SMS')
+    const session = { phone, callId, flow: 'register', expiresAt: { $gt: new Date() } }
+    const challenge = await PhoneConfirms.findOne(session).select('code confirmed tryNum smsSentAt').lean()
+    if (!challenge || !challenge.smsSentAt) return fail(410, 'SMS_EXPIRED', 'Срок проверки истёк. Запустите проверку номера заново.')
+    if (!challenge.confirmed) {
+      const current = {
+        ...session, _id: challenge._id, confirmed: false, code: challenge.code,
+        smsSentAt: challenge.smsSentAt, tryNum: { $lt: verifyConfig.maxSmsCheckTries },
+      }
+      if (challenge.tryNum >= verifyConfig.maxSmsCheckTries)
+        return fail(429, 'SMS_TRIES_LIMIT', 'Попытки закончились. Запросите новый код.')
+      if (code !== challenge.code) {
+        await PhoneConfirms.updateOne(current, { $inc: { tryNum: 1 } })
+        return fail(400, 'SMS_INCORRECT', 'Неверный код. Проверьте последнее SMS.')
+      }
+      const result = await PhoneConfirms.updateOne(current, { $set: { confirmed: true, code: '' } })
+      if (!result.modifiedCount && !(await PhoneConfirms.exists({ ...session, confirmed: true })))
+        return fail(409, 'SMS_CHANGED', 'Код устарел. Проверьте последнее SMS или запросите новый код.')
+    }
+    return NextResponse.json({ success: true, data: { status: 'ok', confirmed: true } })
+  }
+
   const confirm = await PhoneConfirms.findOne({
     phone,
     callId,
@@ -82,10 +107,11 @@ export const POST = async (req) => {
     )
   }
 
-  confirm.lastCheckAt = new Date()
+  const activeSession = { _id: confirm._id, callId, expiresAt: { $gt: new Date() } }
+  const lastCheckAt = new Date()
 
   if (!checkResult.ok) {
-    await confirm.save()
+    await PhoneConfirms.updateOne(activeSession, { $set: { lastCheckAt } })
     return NextResponse.json(checkResult.error, { status: 502 })
   }
 
@@ -94,18 +120,18 @@ export const POST = async (req) => {
   const phoneMatched =
     !checkResult.data.authPhone || checkResult.data.authPhone === phone
 
-  if (isOkStatus && phoneMatched) {
-    confirm.confirmed = true
-  }
-
-  await confirm.save()
+  const updated = await PhoneConfirms.findOneAndUpdate(
+    activeSession,
+    { $set: { lastCheckAt, ...(isOkStatus && phoneMatched ? { confirmed: true, code: '' } : {}) } },
+    { returnDocument: 'after' },
+  )
 
   return NextResponse.json(
     {
       success: true,
       data: {
-        status,
-        confirmed: Boolean(confirm.confirmed),
+        status: updated ? status : 'expired',
+        confirmed: Boolean(updated?.confirmed),
       },
     },
     { status: 200 }

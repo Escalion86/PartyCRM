@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { createHash } from 'node:crypto'
 import {
   getPartyStaffInviteModel,
   getPartyStaffModel,
@@ -63,11 +64,11 @@ export async function GET(req, { params }) {
     tenantId: context.tenantId,
     staffId: id,
   })
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .lean()
   if (invite && getPartyStaffInviteEffectiveStatus(invite) === 'expired') {
     await PartyInvites.updateOne(
-      { _id: invite._id, status: 'active' },
+      { tenantId: context.tenantId, _id: invite._id, status: 'active' },
       { $set: { status: 'expired' } }
     )
     invite.status = 'expired'
@@ -76,7 +77,7 @@ export async function GET(req, { params }) {
     !isPartyStaffInviteTargetCurrent({ invite, staff })
   ) {
     await PartyInvites.updateOne(
-      { _id: invite._id, status: 'active' },
+      { tenantId: context.tenantId, _id: invite._id, status: 'active' },
       { $set: { status: 'revoked', revokedAt: new Date() } }
     )
     invite.status = 'revoked'
@@ -121,27 +122,51 @@ export async function POST(req, { params }) {
 
   const PartyInvites = await getPartyStaffInviteModel()
   const now = new Date()
-  await PartyInvites.updateMany(
-    { tenantId: context.tenantId, staffId: id, status: 'active' },
-    {
-      $set: {
-        status: 'revoked',
-        revokedByUserId: String(context.sessionUser._id),
-        revokedAt: now,
-      },
+  const scope = { tenantId: context.tenantId, staffId: id }
+  const previous = await PartyInvites.findOne(scope).sort({ createdAt: -1, _id: -1 }).lean()
+  const replaceId = req.headers.get('x-replace-invite-id')
+  const current = previous && getPartyStaffInviteEffectiveStatus(previous, now) === 'active' &&
+    isPartyStaffInviteTargetCurrent({ invite: previous, staff })
+  if (replaceId && (replaceId !== String(previous?._id) || !current)) {
+    return partyError(409, 'partycrm_invite_changed', 'Приглашение уже изменилось. Откройте его снова.')
+  }
+  if (!replaceId && current) {
+    return NextResponse.json({ success: true, data: serializeInvite(previous) })
+  }
+  if (previous?.status === 'active') {
+    const revoked = await PartyInvites.updateOne(
+      { ...scope, _id: previous._id, status: 'active' },
+      { $set: { status: 'revoked', revokedByUserId: String(context.sessionUser._id), revokedAt: now } }
+    )
+    if (replaceId && !revoked.modifiedCount) {
+      return partyError(409, 'partycrm_invite_changed', 'Приглашение уже изменилось. Откройте его снова.')
     }
-  )
-
+  }
+  // Concurrent issuers for the same predecessor insert the same successor.
+  // The token itself stays random, and only the inserting request receives it.
+  const successorId = createHash('sha256')
+    .update(`staff-invite:${context.tenantId}:${id}:${previous?._id || 'first'}`)
+    .digest('hex').slice(0, 24)
   const token = createPartyStaffInviteToken()
-  const invite = await PartyInvites.create({
-    tenantId: context.tenantId,
-    staffId: id,
-    role: staff.role,
-    phone,
-    tokenHash: hashPartyStaffInviteToken(token),
-    expiresAt: getPartyStaffInviteExpiry(now),
-    createdByUserId: String(context.sessionUser._id),
-  })
+  const tokenHash = hashPartyStaffInviteToken(token)
+  let invite
+  try {
+    invite = await PartyInvites.create({
+      ...scope,
+      _id: successorId,
+      role: staff.role,
+      phone,
+      tokenHash,
+      createdAt: new Date(Math.max(+now, +(previous?.createdAt || 0) + 1)),
+      expiresAt: getPartyStaffInviteExpiry(now),
+      createdByUserId: String(context.sessionUser._id),
+    })
+  } catch (error) {
+    if (error.code !== 11000) throw error
+    invite = await PartyInvites.findOne({ ...scope, _id: successorId }).lean()
+    if (!invite) throw error
+    return NextResponse.json({ success: true, data: serializeInvite(invite) })
+  }
 
   const PartyStaff = await getPartyStaffModel()
   await PartyStaff.updateOne(
@@ -190,8 +215,10 @@ export async function DELETE(req, { params }) {
   if (!staff) return partyError(404, 'partycrm_staff_not_found', 'Сотрудник не найден')
 
   const PartyInvites = await getPartyStaffInviteModel()
+  const expectedId = req.headers.get('x-revoke-invite-id')
+  if (expectedId && !isValidObjectId(expectedId)) return partyError(400, 'partycrm_invalid_invite_id', 'Некорректное приглашение')
   const result = await PartyInvites.updateMany(
-    { tenantId: context.tenantId, staffId: id, status: 'active' },
+    { tenantId: context.tenantId, staffId: id, status: 'active', ...(expectedId ? { _id: expectedId } : {}) },
     {
       $set: {
         status: 'revoked',
@@ -200,5 +227,6 @@ export async function DELETE(req, { params }) {
       },
     }
   )
+  if (expectedId && !result.modifiedCount) return partyError(409, 'partycrm_invite_changed', 'Приглашение уже изменилось. Откройте его снова.')
   return NextResponse.json({ success: true, data: { revoked: result.modifiedCount } })
 }

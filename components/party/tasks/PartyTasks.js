@@ -3,7 +3,8 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
-import { PARTY_TASK_STATUSES, partyTaskDateInput } from '@helpers/partyTasks'
+import { PARTY_TASK_STATUSES } from '@helpers/partyTasks'
+import { formatPartyLocalDateTime, parsePartyLocalDateTime, getPartyDayBounds, partyDateInZone } from '@helpers/partyWorkingSchedule'
 import {
   getPartyTaskQuickDate,
   matchesPartyTaskFilter,
@@ -30,6 +31,9 @@ const control =
   'min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
 const button =
   'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 disabled:cursor-not-allowed disabled:opacity-50'
+const primary =
+  'min-h-11 cursor-pointer rounded-lg border border-sky-800 bg-sky-800 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-900 disabled:cursor-not-allowed disabled:opacity-50'
+const scopes = { all: 'Все доступные', mine: 'Мои', role: 'Моей должности', created: 'Поставленные мной' }
 const emptyDraft = (staffId = '', orderId = null) => ({
   title: '',
   descriptionHtml: '',
@@ -49,10 +53,12 @@ export default function PartyTasks({
   refreshKey = 0,
 }) {
   const [data, setData] = useState({ tasks: [], staff: [], roles: [] })
+  const timeZone = data.timeZone || 'Europe/Moscow'
   const [filter, setFilter] = useState('open')
   const [search, setSearch] = useState('')
   const [querySearch, setQuerySearch] = useState('')
   const [scope, setScope] = useState('all')
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [view, setView] = useState('list')
   const [relatedView, setRelatedView] = useState(null)
   const openRelated = useCallback((kind, related) => setRelatedView({ kind, related }), [])
@@ -309,7 +315,7 @@ export default function PartyTasks({
       ? {
           ...task,
           applyToSeries: false,
-          dueAt: partyTaskDateInput(task.dueAt),
+          dueAt: task.dueAt ? formatPartyLocalDateTime(task.dueAt, timeZone) : '',
           assigneeStaffIds: task.assigneeStaffIds.map(String),
           assigneeRoleId: task.assigneeRoleId
             ? String(task.assigneeRoleId)
@@ -332,12 +338,12 @@ export default function PartyTasks({
       const payload = {
         ...draft,
         draftKey: draftKey.current,
-        dueAt: draft.dueAt ? new Date(draft.dueAt).toISOString() : null,
+        dueAt: draft.dueAt ? parsePartyLocalDateTime(draft.dueAt, timeZone) : null,
         recurrence: {
           ...draft.recurrence,
-          until: draft.recurrence.until
-            ? new Date(draft.recurrence.until).toISOString()
-            : null,
+          until: draft.recurrence.until?.length === 10
+            ? new Date(+getPartyDayBounds(parsePartyLocalDateTime(draft.recurrence.until + 'T12:00', timeZone), timeZone).end - 1).toISOString()
+            : draft.recurrence.until || null,
         },
       }
       if (editing && draft.applyToSeries) {
@@ -376,7 +382,7 @@ export default function PartyTasks({
       )
       if (requestGeneration !== generation.current) return
       const nextFilter =
-        !editing || !matchesPartyTaskFilter(result.data, filter)
+        !editing || !matchesPartyTaskFilter(result.data, filter, new Date(), timeZone)
           ? ['done', 'canceled'].includes(result.data.status)
             ? result.data.status
             : board
@@ -401,21 +407,19 @@ export default function PartyTasks({
   const applyQuickDate = (days) =>
     setDraft((previous) => ({
       ...previous,
-      dueAt: partyTaskDateInput(getPartyTaskQuickDate(days)),
+      dueAt: formatPartyLocalDateTime(getPartyTaskQuickDate(days, new Date(), timeZone), timeZone),
     }))
   const currentData = data.loadedQueryKey === requestKey
   const actionBusy = busy || pendingAction || search !== querySearch
-  const tasks = [...(currentData ? data.tasks : [])].sort(
-    (a, b) =>
-      (a.dueAt ? +new Date(a.dueAt) : Infinity) -
-      (b.dueAt ? +new Date(b.dueAt) : Infinity)
-  )
+  const tasks = currentData ? data.tasks : []
   const quickFilters = [
     [board ? 'all' : 'open', board ? 'Все статусы' : 'Открытые'],
     ['overdue', 'Просрочено'],
     ['today', 'Сегодня'],
     ['undated', 'Без срока'],
   ]
+  const filterLabel = quickFilters.find(([id]) => id === filter)?.[1] ||
+    PARTY_TASK_STATUSES[filter] || (filter === 'all' ? 'Все статусы' : 'Открытые')
   const staffById = new Map(
     data.staff.map((person) => [String(person._id), person.name])
   )
@@ -457,28 +461,10 @@ export default function PartyTasks({
               ))}
             </div>
           )}
-          <select
-            aria-label="Статус задач"
-            className={`${control} w-auto cursor-pointer`}
-            value={filter}
-            disabled={pendingAction || Boolean(draft)}
-            onChange={(event) => setFilter(event.target.value)}
-          >
-            <option value="open">Открытые</option>
-            <option value="overdue">Просрочено</option>
-            <option value="today">Сегодня</option>
-            <option value="undated">Без срока</option>
-            <option value="all">Все</option>
-            {Object.entries(PARTY_TASK_STATUSES).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
           {data.canCreate && !draft && (
             <button
               type="button"
-              className={`${button} bg-sky-600 text-white`}
+              className={primary}
               disabled={actionBusy}
               onClick={() => begin()}
             >
@@ -550,46 +536,74 @@ export default function PartyTasks({
               </button>
             )}
           </div>
-          <div
-            role="group"
-            aria-label="Назначение задач"
-            className="flex flex-wrap gap-2"
+          <button
+            type="button"
+            className={`${button} sm:hidden`}
+            aria-expanded={filtersOpen}
+            aria-controls={`${formId}-filters`}
+            onClick={() => setFiltersOpen((open) => !open)}
           >
-            {[
-              ['all', 'Все доступные'],
-              ['mine', 'Мои'],
-              ['role', 'Моей должности'],
-              ['created', 'Поставленные мной'],
-            ].map(([value, label]) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={scope === value}
-                disabled={pendingAction}
-                className={`min-h-11 cursor-pointer rounded-lg px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${scope === value ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
-                onClick={() => setScope(value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+            Фильтры{scope !== 'all' ? ` · ${scopes[scope]}` : ''}
+            {filter !== quickFilters[0][0] ? ` · ${filterLabel}` : ''}
+          </button>
           <div
-            role="group"
-            className="flex flex-wrap gap-2"
-            aria-label="Быстрые фильтры задач"
+            id={`${formId}-filters`}
+            className={`space-y-3 ${filtersOpen ? '' : 'hidden sm:block'}`}
           >
-            {quickFilters.map(([value, label]) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={filter === value}
-                disabled={pendingAction}
-                className={`min-h-11 cursor-pointer rounded-full border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${filter === value ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
-                onClick={() => setFilter(value)}
-              >
-                {label}
-              </button>
-            ))}
+            <select
+              aria-label="Статус задач"
+              className={`${control} w-auto cursor-pointer`}
+              value={filter}
+              disabled={pendingAction}
+              onChange={(event) => setFilter(event.target.value)}
+            >
+              <option value="open">Открытые</option>
+              <option value="overdue">Просрочено</option>
+              <option value="today">Сегодня</option>
+              <option value="undated">Без срока</option>
+              <option value="all">Все</option>
+              {Object.entries(PARTY_TASK_STATUSES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <div
+              role="group"
+              aria-label="Назначение задач"
+              className="flex flex-wrap gap-2"
+            >
+              {Object.entries(scopes).map(([value, label]) => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={scope === value}
+                  disabled={pendingAction}
+                  className={`min-h-11 cursor-pointer rounded-lg px-3 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50 ${scope === value ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                  onClick={() => setScope(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div
+              role="group"
+              className="flex flex-wrap gap-2"
+              aria-label="Быстрые фильтры задач"
+            >
+              {quickFilters.map(([value, label]) => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={filter === value}
+                  disabled={pendingAction}
+                  className={`min-h-11 cursor-pointer rounded-full border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${filter === value ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
+                  onClick={() => setFilter(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           {currentData && !draft && !board && data.nextCursor && (
             <p className="text-xs text-slate-500">
@@ -656,7 +670,7 @@ export default function PartyTasks({
             </details>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-sm">
-                Срок
+                Срок · {timeZone}
                 <input
                   type="datetime-local"
                   className={`${control} mt-1`}
@@ -868,7 +882,7 @@ export default function PartyTasks({
                           className={`${control} mt-1`}
                           value={
                             draft.recurrence.until
-                              ? String(draft.recurrence.until).slice(0, 10)
+                              ? draft.recurrence.until.length === 10 ? draft.recurrence.until : partyDateInZone(draft.recurrence.until, timeZone)
                               : ''
                           }
                           onChange={(event) =>
@@ -888,7 +902,7 @@ export default function PartyTasks({
               </details>
             )}
           </fieldset>
-          <div className="sticky bottom-[calc(var(--party-mobile-nav-height,0px)+env(safe-area-inset-bottom))] z-10 -mx-3 -mb-3 flex flex-wrap gap-2 rounded-b-xl border-t border-slate-100 bg-white p-3 sm:-mx-4 sm:-mb-4 sm:p-4 md:bottom-0">
+          <div className="sticky bottom-[var(--party-mobile-action-overlap,0px)] z-10 -mx-3 -mb-3 flex flex-wrap gap-2 rounded-b-xl border-t border-slate-100 bg-white p-3 sm:-mx-4 sm:-mb-4 sm:p-4 md:bottom-0">
             {error && (
               <p
                 role="alert"
@@ -899,7 +913,7 @@ export default function PartyTasks({
             )}
             <button
               type="submit"
-              className={`${button} flex-1 bg-sky-600 text-white sm:flex-none`}
+              className={`${primary} flex-1 sm:flex-none`}
               disabled={busy || uploading}
             >
               {busy ? 'Сохранение…' : 'Сохранить'}

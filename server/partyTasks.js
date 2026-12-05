@@ -1,4 +1,5 @@
 import sanitizeHtml from 'sanitize-html'
+import { normalizePartyWorkingTimeZone } from '@helpers/partyWorkingSchedule'
 import { createHash, randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getPartyRequestContext, isValidObjectId, partyError } from './partyApi'
@@ -21,7 +22,12 @@ export const withTaskContext = (handler) => async (req, route) => {
     const { context, error } = await getPartyRequestContext({ req, allowLocationOwner: true })
     if (error) return error
     if (!canPartyAccess(context, { resource: 'tasks', action: 'read' })) taskFailure('Нет доступа к задачам', 403)
-    return await handler(req, context, route)
+    const settings = context.company?.settings
+    const timeZone = normalizePartyWorkingTimeZone(settings?.timeZone)
+    return await handler(req, {
+      ...context,
+      company: { ...context.company, settings: { ...settings, timeZone } },
+    }, route)
   } catch (error) {
     return partyError(error.status || 500, error.code || 'partycrm_tasks_failed', error.status ? error.message : 'Не удалось обработать задачу')
   }
@@ -118,7 +124,7 @@ export const serializeTask = (context, task, { order = null, staffById = new Map
     result.assigneeRoleId = null
   }
   return {
-    ...result, _id: String(task._id),
+    ...result, _id: String(task._id), companyTimeZone: context.company?.settings?.timeZone || 'Europe/Moscow',
     canEdit, canComplete,
     canReopen: writable && canManageTask(context) && canPartyAccess(context, { resource: 'tasks', action: 'complete' }) && ['done', 'canceled'].includes(task.status),
     canCancel: writable && canPartyAccess(context, { resource: 'tasks', action: 'cancel' }) && !['done', 'canceled'].includes(task.status),

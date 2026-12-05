@@ -8,6 +8,7 @@ import { ticketButton, ticketCard, ticketDate } from './ticketingUi'
 export default function FocusedTicketSession({
   companyId,
   sessionId,
+  timeZone,
   revision,
   onChoose,
   canEdit,
@@ -68,8 +69,8 @@ export default function FocusedTicketSession({
             {current.data.title || 'Билетный сеанс'}
           </h3>
           <p className="text-sm">
-            {ticketDate(current.data.startsAt)} —{' '}
-            {ticketDate(current.data.endsAt)}
+            {ticketDate(current.data.startsAt, timeZone)} —{' '}
+            {ticketDate(current.data.endsAt, timeZone)} · {timeZone}
           </p>
           <p className="text-sm">
             {

@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto'
 import { getPartyUserModel } from '@server/partyModels'
 
 const TELEFONIP_TOKEN = process.env.TELEFONIP
@@ -189,7 +190,7 @@ export const telefonipCheckCall = async (callId) => {
 export const generateSmsCode = () => {
   const min = 10 ** (verifyConfig.smsCodeLength - 1)
   const max = 10 ** verifyConfig.smsCodeLength - 1
-  return String(Math.floor(Math.random() * (max - min + 1) + min))
+  return String(randomInt(min, max + 1))
 }
 
 export const sendSmsCode = async ({ phone, code, flow }) => {
@@ -205,7 +206,6 @@ export const sendSmsCode = async ({ phone, code, flow }) => {
       }
     }
 
-    console.info(`[PHONE_VERIFY_SMS_MOCK] flow=${flow} phone=${phone} code=${code}`)
     return { ok: true, debugCode: code }
   }
 

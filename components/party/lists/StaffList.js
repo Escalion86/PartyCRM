@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import {
   faEllipsisV,
   faPencilAlt,
@@ -11,6 +12,7 @@ import LoadingSpinner from '@components/LoadingSpinner'
 import PartyCard, {
   PartyCardActions,
   PartyCardHeader,
+  PartyCardTitle,
 } from '@components/party/PartyCard'
 import PartyStaffInvitePanel from '@components/party/staff/PartyStaffInvitePanel'
 
@@ -18,7 +20,11 @@ const roleLabels = {
   owner: 'Владелец',
   admin: 'Администратор',
   performer: 'Исполнитель',
+  location_owner: 'Владелец площадки',
 }
+
+const positionKey = (person) => String(person.displayPositionId || person.positionId || person.role)
+const positionTitle = (person) => person.positionTitle || roleLabels[person.role] || 'Должность не указана'
 
 const specializationLabels = {
   animator: 'Аниматор',
@@ -69,6 +75,7 @@ const StaffActionMenu = ({ person, displayName, onDelete, onEdit }) => (
     menuPadding={false}
     placement="right"
     renderInPortal
+    keyboardMenu
   >
     <div className="min-w-44 overflow-hidden rounded-lg">
       {onEdit && (
@@ -127,9 +134,9 @@ const StaffCard = ({
     <PartyCard onClick={() => onEdit && onEdit(person)}>
       <PartyCardHeader>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-semibold">{displayName}</p>
+          <PartyCardTitle onOpen={onEdit && (() => onEdit(person))} className="truncate font-semibold">{displayName}</PartyCardTitle>
           <p className="mt-1 text-sm text-black/60">
-            {roleLabels[person.role] || person.role} ·{' '}
+            {positionTitle(person)} ·{' '}
             {[person.phone, person.email].filter(Boolean).join(' · ') ||
               'контакты не указаны'}
           </p>
@@ -227,6 +234,10 @@ export default function StaffList({
   staffCount,
   activeCompanyId,
 }) {
+  const [position, setPosition] = useState('')
+  const positions = new Map(staff.map((person) => [positionKey(person), positionTitle(person)]))
+  const selected = positions.has(position) ? position : ''
+  const visible = selected ? staff.filter((person) => positionKey(person) === selected) : staff
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex items-center justify-between gap-3">
@@ -249,6 +260,15 @@ export default function StaffList({
         </div>
       </div>
 
+      {positions.size > 0 && (
+        <label className="mt-4 block text-sm font-medium">
+          Должность
+          <select className="ml-2 min-h-11 max-w-full cursor-pointer rounded-md border border-slate-400 px-2" value={selected} onChange={(event) => setPosition(event.target.value)}>
+            <option value="">Все должности</option>
+            {[...positions].sort((a, b) => a[1].localeCompare(b[1], 'ru')).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+          </select>
+        </label>
+      )}
       <div className="mt-5 grid gap-3">
         {loading && (
           <LoadingSpinner
@@ -261,7 +281,7 @@ export default function StaffList({
         {!loading && staff.length === 0 && (
           <p className="text-sm text-black/55">Сотрудники еще не добавлены.</p>
         )}
-        {!loading && staff.map((person) => (
+        {!loading && visible.map((person) => (
           <StaffCard
             key={person._id}
             person={person}

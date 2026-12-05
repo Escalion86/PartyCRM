@@ -7,6 +7,7 @@ export const getPartyTaskModel = () => getProductModel({
   schemaDefinition: partyTasksSchema, schemaOptions: { timestamps: true },
   configureSchema: (schema) => {
     schema.index({ tenantId: 1, status: 1, dueAt: 1 })
+    schema.index({ tenantId: 1, dueAt: 1, _id: 1 })
     schema.index({ tenantId: 1, assigneeStaffIds: 1, dueAt: 1 })
     schema.index({ tenantId: 1, assigneeRoleId: 1, dueAt: 1 })
     schema.index({ tenantId: 1, orderId: 1 })

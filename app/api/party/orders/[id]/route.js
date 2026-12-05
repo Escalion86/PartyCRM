@@ -189,7 +189,12 @@ export async function PATCH(req, { params }) {
   if (!fieldGuard.ok) return partyError(403, 'partycrm_forbidden_order_fields', 'Нет права изменять некоторые поля заказа', 'permission', { fields: fieldGuard.forbiddenFields })
 
   const isStatusOnlyPatch =
-    Object.keys(body || {}).length === 1 && typeof body.status === 'string'
+    typeof body.status === 'string' &&
+    Object.keys(body).every((key) => key === 'status' || key === 'expectedUpdatedAt')
+  if (isStatusOnlyPatch && Object.hasOwn(body, 'expectedUpdatedAt') &&
+    Date.parse(body.expectedUpdatedAt) !== +new Date(currentOrder.updatedAt)) {
+    return partyError(409, 'partycrm_order_changed', 'Заказ изменился. Откройте его заново перед сменой статуса.', 'conflict')
+  }
   const nextStatus = ['draft', 'active', 'canceled', 'closed'].includes(
     body.status
   )

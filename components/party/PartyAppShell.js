@@ -517,6 +517,7 @@ export default function PartyAppShell({ variant = 'company', children }) {
   })
   const navigationGroups = getPartyNavigationGroups(primaryMenu)
   const createItem = mobileNavItems.find((item) => item.create)
+  const showMobileNav = profileLoaded && primaryMenu.length > 0
   const visibleSecondaryMenu = secondaryMenu.filter((item) => {
     if (item.always) return true
     if (item.performerOnly) return profileLoaded && canUsePerformer
@@ -731,10 +732,9 @@ export default function PartyAppShell({ variant = 'company', children }) {
       <main
         style={{
           ...getPartyCompanyBrandingStyle(branding),
-          '--party-mobile-nav-height':
-            profileLoaded && primaryMenu.length > 0 ? '4rem' : '0px',
+          '--party-mobile-action-overlap': showMobileNav && createItem ? '1rem' : '0px',
         }}
-        className={`${companyTheme.workspace} grid h-[100dvh] max-h-[100dvh] w-full overflow-hidden text-slate-950 md:grid-cols-[248px_1fr]`}
+        className={`${companyTheme.workspace} grid h-[100dvh] max-h-[100dvh] w-full grid-cols-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden text-slate-950 md:grid-cols-[248px_1fr] md:grid-rows-[minmax(0,1fr)]`}
       >
         <aside className="hidden min-h-0 flex-col bg-slate-950 text-white md:flex">
           <div className="flex h-16 items-center justify-center border-b border-white/10 px-5">
@@ -871,8 +871,8 @@ export default function PartyAppShell({ variant = 'company', children }) {
           </nav>
         </aside>
 
-        <section className="grid min-h-0 min-w-0 grid-rows-[auto_1fr]">
-          <div>
+        <section className="grid min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)]">
+          <div className="contents">
             <header className="relative z-20 flex h-16 items-center justify-between gap-3 border-b border-sky-100 bg-white px-4 md:bg-slate-950 md:text-white">
               <div className="flex min-w-0 items-center gap-3">
                 <button
@@ -899,7 +899,7 @@ export default function PartyAppShell({ variant = 'company', children }) {
             </header>
 
             {mobileMenuOpen && (
-              <div ref={mobileMenu} id="party-primary-mobile-menu" className="fixed inset-x-0 top-16 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 overflow-x-hidden overflow-y-auto border-b border-sky-100 bg-slate-950 px-3 py-3 text-white md:hidden">
+              <div ref={mobileMenu} id="party-primary-mobile-menu" className="z-30 col-start-1 row-start-2 min-h-0 overflow-x-hidden overflow-y-auto border-b border-white/10 bg-(--party-mobile-nav-background) px-3 pt-3 pb-[calc(0.75rem+var(--party-mobile-action-overlap))] text-white md:hidden">
                 <nav aria-label="Меню разделов" className="grid min-w-0 gap-3">
                   {navigationGroups.map((group) => (
                     <NavigationGroup key={group.id} group={group} active={group.items.some((item) => isActive(item.href))}>
@@ -1054,11 +1054,11 @@ export default function PartyAppShell({ variant = 'company', children }) {
             )}
           </div>
 
-          <div data-party-workspace-scroll inert={mobileMenuOpen || undefined} className="min-h-0 min-w-0 overflow-x-hidden overflow-y-auto pb-[calc(var(--party-mobile-nav-height,0px)+env(safe-area-inset-bottom))] md:pb-0">
+          <div data-party-workspace-scroll inert={mobileMenuOpen || undefined} className={`col-start-1 row-start-2 min-h-0 min-w-0 overflow-x-hidden overflow-y-auto ${showMobileNav ? 'pb-(--party-mobile-action-overlap)' : 'pb-[env(safe-area-inset-bottom,0px)]'} md:pb-0`}>
             {children}
           </div>
         </section>
-        {profileLoaded && primaryMenu.length > 0 && (
+        {showMobileNav && (
           <PartyMobileNav
             pathname={pathname}
             items={mobileNavItems}

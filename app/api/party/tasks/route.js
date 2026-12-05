@@ -3,6 +3,7 @@ import { getPartyOrderModel, getPartyStaffModel, getPartyRoleModel, getPartyLoca
 import { canPartyAccess, buildPartyOrderAccessFilter } from '@helpers/partyRolePermissions'
 import { taskFailure } from '@helpers/partyTasks'
 import { parsePartyTaskQuery, buildPartyTaskQueryFilter, matchesPartyTaskQuery } from '@helpers/partyTaskQuery'
+import { parseDueCursor, readPartyTaskDuePage } from '@server/partyTaskDuePage'
 import { withTaskContext, taskJson, canManageTask, serializeTask, ensurePartyOrderTasks, taskStaff, loadTaskOrder, createPartyTaskForContext, canAccessTaskLocation, canReadTask, buildPartyTaskListAccessFilter } from '@server/partyTasks'
 
 export const dynamic = 'force-dynamic'
@@ -10,6 +11,7 @@ export const dynamic = 'force-dynamic'
 export const GET = withTaskContext(async (req, context) => {
   const params = new URL(req.url).searchParams
   const query = parsePartyTaskQuery(params, { timeZone: context.company?.settings?.timeZone })
+  if (query.sortByDue && !parseDueCursor(query.cursor)) taskFailure('Некорректная страница списка задач')
   const Tasks = await getPartyTaskModel()
   const filter = await buildPartyTaskListAccessFilter(context)
   if (query.orderId) {
@@ -27,29 +29,47 @@ export const GET = withTaskContext(async (req, context) => {
   const limit = 50
   const [Orders, Staff] = await Promise.all([getPartyOrderModel(), getPartyStaffModel()])
   const clauses = buildPartyTaskQueryFilter(query, context)
-  const page = []
+  let page = []
   const orderById = new Map()
   let cursor = query.cursor
   let nextCursor = null
   let scanned = 0
+  const project = async (rows) => {
+    const ids = [...new Set(rows.map((task) => task.orderId).filter(Boolean).map(String))].filter((id) => !orderById.has(id))
+    if (ids.length) {
+      const orders = await Orders.find({ tenantId: context.tenantId, _id: { $in: ids } }).lean()
+      for (const order of orders) orderById.set(String(order._id), order)
+    }
+    const visible = new Map()
+    for (const task of rows) {
+      const order = orderById.get(String(task.orderId))
+      if (!canReadTask(context, task, order)) continue
+      const dto = serializeTask(context, task, { order })
+      if (matchesPartyTaskQuery(dto, query)) visible.set(String(task._id), dto)
+    }
+    return visible
+  }
+  if (query.sortByDue) {
+    const result = await readPartyTaskDuePage({
+      Tasks, filter: { $and: [filter, ...clauses] }, cursor, project, limit,
+      unrestrictedOrders: context.role === 'owner' || context.role === 'admin' && !context.position,
+    })
+    page = result.tasks
+    nextCursor = result.nextCursor
+  }
   // Filter the projected DTO, not hidden order/task fields. Bound work per request,
   // retaining a continuation even when a sparse search yields no matches yet.
-  while (scanned < 1000 && page.length <= limit) {
+  while (!query.sortByDue && scanned < 1000 && page.length <= limit) {
     const rows = await Tasks.find({
       ...filter,
       $and: [...(filter.$and || []), ...clauses, ...(cursor ? [{ _id: { $lt: cursor } }] : [])],
     }).sort({ _id: -1 }).limit(100).lean()
     if (!rows.length) { nextCursor = null; break }
-    const orderIds = [...new Set(rows.map((task) => task.orderId).filter(Boolean).map(String))].filter((id) => !orderById.has(id))
-    if (orderIds.length) {
-      const orders = await Orders.find({ tenantId: context.tenantId, _id: { $in: orderIds } }).lean()
-      for (const order of orders) orderById.set(String(order._id), order)
-    }
+    const visible = await project(rows)
     for (const task of rows) {
       scanned += 1
       cursor = String(task._id)
-      const order = orderById.get(String(task.orderId))
-      if (canReadTask(context, task, order) && matchesPartyTaskQuery(serializeTask(context, task, { order }), query, context)) page.push(task)
+      if (visible.has(String(task._id))) page.push(task)
       if (page.length > limit) {
         nextCursor = String(page[limit - 1]._id)
         break
@@ -70,6 +90,7 @@ export const GET = withTaskContext(async (req, context) => {
   const Locations = await getPartyLocationModel()
   const locations = await Locations.find({ tenantId: context.tenantId, status: { $ne: 'archived' } }).select('_id title').lean()
   return taskJson({
+    timeZone: context.company?.settings?.timeZone || 'Europe/Moscow',
     tasks: visiblePage.map((task) => serializeTask(context, task, { order: orderById.get(String(task.orderId)), staffById, seriesRoot: rootsById.get(String(task.seriesId)) })),
     staff: assignees, roles: roles.map((role) => ({ _id: String(role._id), title: role.title })), currentStaffId: String(context.staff._id), currentRoleId: taskStaff(context).positionId || null,
     canCreate: canPartyAccess(context, { resource: 'tasks', action: 'create' }),

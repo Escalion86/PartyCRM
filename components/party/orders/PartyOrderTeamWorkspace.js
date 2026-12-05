@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
+import usePartyUnsavedChanges, { requestPartyLeave } from '@components/party/navigation/usePartyUnsavedChanges'
 
 const buttonClass =
   'cursor-pointer rounded border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50'
@@ -63,6 +64,7 @@ function OrderTeamEditor({ companyId, orderId, onSaved }) {
   const disabled = !editable || loading || saving || needsRefresh
   const candidates = (order?.candidates || []).filter((candidate) => !assigned.some((row) => row.staffId === candidate._id))
   const changed = JSON.stringify(assignmentPayload(assigned)) !== JSON.stringify(assignmentPayload(order?.assignedStaff || []))
+  usePartyUnsavedChanges(changed, { label: 'состав команды заказа', scope: companyId, pending: saving })
   const save = async (event) => {
     event.preventDefault()
     if (disabled || !changed || submitting.current) return
@@ -100,7 +102,9 @@ function OrderTeamEditor({ companyId, orderId, onSaved }) {
       {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
       {notice ? <p role="status" className="text-sm text-green-700">{notice}</p> : null}
       {warnings.map((warning, index) => <p key={index} role="status" className="text-sm text-amber-800">{warning}</p>)}
-      <button type="button" className={buttonClass} disabled={loading || saving} onClick={refresh}>Обновить данные заказа</button>
+      <button type="button" className={buttonClass} disabled={loading || saving} onClick={() => {
+        if (requestPartyLeave({ kind: 'record', scope: companyId, target: 'refresh-team-' + orderId })) refresh()
+      }}>Обновить данные заказа</button>
       {order ? (
         <form onSubmit={save} className="space-y-3">
           <p className="break-words font-medium">{order.title || order.serviceTitle || 'Заказ'}</p>
@@ -198,7 +202,9 @@ function TeamCompany({ companyId }) {
           {orders.map((order) => (
             <li key={order._id}>
               <button type="button" className={`${buttonClass} w-full break-words text-left ${selectedId === order._id ? 'border-blue-600 bg-blue-50' : 'bg-white'}`}
-                aria-pressed={selectedId === order._id} onClick={() => setSelectedId(order._id)}>
+                aria-pressed={selectedId === order._id} onClick={() => {
+                  if (order._id !== selectedId && requestPartyLeave({ kind: 'record', scope: companyId, target: order._id })) setSelectedId(order._id)
+                }}>
                 <span className="block font-medium">{order.title || order.serviceTitle || 'Заказ'}</span>
                 <span className="block text-gray-600">{dateText(order.eventDate)}</span>
               </button>
@@ -228,7 +234,10 @@ export default function PartyOrderTeamWorkspace({ companies = [] }) {
       {companies.length > 1 ? (
         <label className="block max-w-md text-sm font-medium">Компания
           <select className="mt-1 w-full cursor-pointer rounded border bg-white p-2" value={activeCompanyId}
-            onChange={(event) => setSelectedCompanyId(event.target.value)}>
+            onChange={(event) => {
+              const next = event.target.value
+              if (requestPartyLeave({ kind: 'company', target: next })) setSelectedCompanyId(next)
+            }}>
             {companies.map((company) => <option key={company.id} value={company.id}>{company.title}</option>)}
           </select>
         </label>

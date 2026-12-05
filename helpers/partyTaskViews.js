@@ -1,5 +1,3 @@
-import { getPartyTaskDayBounds } from './partyTaskPresentation.js'
-
 export const PARTY_TASK_BOARD_STATUSES = ['new', 'in_progress', 'done']
 
 export const canMovePartyTask = (task, status) =>
@@ -53,16 +51,12 @@ export const buildPartyTasksQuery = ({
   now = new Date(),
 }) => {
   const query = new URLSearchParams({ filter, scope })
+  if (!status) query.set('sort', 'due')
   if (orderId) query.set('orderId', orderId)
   if (search.trim()) query.set('search', search.trim())
   if (status) query.set('status', status)
   if (cursor) query.set('cursor', cursor)
-  if (filter === 'today') {
-    const { start, end } = getPartyTaskDayBounds(now)
-    query.set('dayFrom', start.toISOString())
-    query.set('dayTo', end.toISOString())
-  }
-  if (filter === 'overdue') query.set('now', now.toISOString())
+  if (filter === 'today' || filter === 'overdue') query.set('now', now.toISOString())
   return query
 }
 

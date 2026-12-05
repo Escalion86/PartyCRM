@@ -8,6 +8,7 @@ import { PARTY_ACTIVE_COMPANY_EVENT, publishPartyActiveCompanyId, readStoredPart
 import { resolvePartyInboxCompanyLink } from '@helpers/partyInboxCompanyLink'
 import { partyFetch } from '@helpers/partyImpersonationClient'
 import usePartyUnsavedChanges, { requestPartyLeave } from '@components/party/navigation/usePartyUnsavedChanges'
+import PartyInboxReferenceField from './PartyInboxReferenceField'
 
 const PartyOrderWizard = dynamic(() => import('@components/party/orders/PartyOrderWizard'))
 const CHANNELS = { vk: 'VK', avito: 'Авито', telegram: 'Telegram', novofon: 'Звонки Novofon' }
@@ -15,7 +16,7 @@ const inputClass = 'min-h-11 min-w-0 w-full rounded-lg border border-slate-300 b
 const buttonClass = 'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-default disabled:opacity-50'
 const primaryButtonClass = `${buttonClass} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`
 const desktopQuery = '(min-width: 80rem)'
-const emptyInbox = { items: [], options: { staff: [], clients: [], orders: [] }, hasMore: false, page: 0 }
+const emptyInbox = { items: [], options: { staff: [] }, hasMore: false, nextCursor: null, page: 0 }
 const subscribeCompany = (listener) => {
   window.addEventListener('storage', listener)
   window.addEventListener('partycrm-company-change', listener)
@@ -77,9 +78,12 @@ function InboxDetail({ item, companyId, currentStaffId, now, options, onItemUpda
   const [wizardOpen, setWizardOpen] = useState(false)
   const detailRequest = useRef(null)
   const orderActionRef = useRef(null)
+  const orderFieldRef = useRef(null)
   const endpoint = `/api/party/inbox/${encodeURIComponent(item.id)}`
   const currentFields = formFields(item)
   const draft = { ...currentFields, ...edits?.fields }
+  const contactCloses = draft.status === 'resolved'
+  const contactWillBeCleared = contactCloses && Boolean(draft.nextContactAt || item.nextContactAt)
   const conflict = Boolean(edits && (edits.revision !== item.revision || edits.incomingToken !== item.incomingToken))
   const handoffActive = Boolean(item.proposedAssigneeStaffId)
   const canAcceptHandoff = handoffActive && String(item.proposedAssigneeStaffId) === String(currentStaffId)
@@ -126,18 +130,23 @@ function InboxDetail({ item, companyId, currentStaffId, now, options, onItemUpda
   const save = async (event) => {
     event.preventDefault()
     if (busy || refreshing || conflict) return
+    if (draft.salesStage === 'won' && !draft.orderId) {
+      setError('Выберите связанный заказ, чтобы сохранить бронирование.')
+      orderFieldRef.current?.focus()
+      return
+    }
     setBusy(true); setError(''); setNotice('')
     try {
       const saved = await request(companyId, endpoint, { method: 'PATCH', body: JSON.stringify({
         salesStage: draft.salesStage, lostReason: draft.lostReason,
-        status: draft.status, nextContactAt: draft.nextContactAt ? new Date(draft.nextContactAt).toISOString() : null,
+        status: draft.status, nextContactAt: !contactCloses && draft.nextContactAt ? new Date(draft.nextContactAt).toISOString() : null,
         assigneeStaffId: draft.assigneeStaffId, clientId: draft.clientId, orderId: draft.orderId,
         expectedRevision: Number(edits?.revision ?? item.revision ?? 0),
         expectedIncomingToken: edits?.incomingToken ?? item.incomingToken ?? '',
       }) })
       if (saved.inboxItem) onItemUpdated(saved.inboxItem)
       setEdits(null)
-      setNotice('Обращение сохранено')
+      setNotice(contactWillBeCleared ? 'Обращение сохранено. Следующий контакт удалён.' : 'Обращение сохранено')
       if (draft.salesStage !== item.salesStage || draft.lostReason !== item.lostReason) await refresh()
     } catch (failure) { setError(failure.message) } finally { setBusy(false) }
   }
@@ -177,16 +186,16 @@ function InboxDetail({ item, companyId, currentStaffId, now, options, onItemUpda
     }
     window.requestAnimationFrame(() => orderActionRef.current?.focus())
   }
-  const orderSelect = <label className="text-sm">
-    Связанный заказ
-    <select className={`${inputClass} mt-1 cursor-pointer`} value={draft.orderId} required={draft.salesStage === 'won'} onChange={(event) => change('orderId', event.target.value)}>
-      {!item.sourceOrderId && <option value="">Не связан</option>}
-      {[...new Set([draft.orderId, item.sourceOrderId])].filter((id) => id && !options.orders.some((order) => String(order._id) === id)).map((id) => (
-        <option key={id} value={id}>{id === item.sourceOrderId ? 'Заказ из канала' : 'Связанный заказ'}</option>
-      ))}
-      {options.orders.map((order) => <option key={order._id} value={order._id}>{dateLabel(order.eventDate)} · {order.title || `Заказ ${String(order._id).slice(-6)}`}</option>)}
-    </select>
-  </label>
+  const orderSelect = <div className="min-w-0">
+    <PartyInboxReferenceField
+      companyId={companyId} type="order" value={draft.orderId} onChange={(id) => change('orderId', id)}
+      required={draft.salesStage === 'won'} disabled={busy} disableClearable={Boolean(item.sourceOrderId)}
+      fallback={draft.orderId === item.sourceOrderId ? 'Заказ из канала' : 'Связанный заказ'} inputRef={orderFieldRef}
+    />
+    {item.sourceOrderId && draft.orderId !== item.sourceOrderId && (
+      <button type="button" className={`${buttonClass} mt-1`} disabled={busy} onClick={() => change('orderId', item.sourceOrderId)}>Выбрать заказ из канала</button>
+    )}
+  </div>
 
   return <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 sm:p-5" aria-label="Карточка обращения">
     <button type="button" className={`${buttonClass} mb-3 xl:hidden`} onClick={onBack}>К списку обращений</button>
@@ -212,7 +221,15 @@ function InboxDetail({ item, companyId, currentStaffId, now, options, onItemUpda
     </div>}
     <form onSubmit={save} className="border-y border-slate-200 py-3">
       <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <label className="min-w-0 text-sm"><span className={isContactOverdue(item, now) ? 'font-semibold text-red-800' : 'font-medium'}>Следующий контакт{isContactOverdue(item, now) ? ' просрочен' : ''}</span><input type="datetime-local" required={draft.status === 'follow_up'} className={`${inputClass} mt-1`} value={draft.nextContactAt} onChange={(event) => change('nextContactAt', event.target.value)} /></label>
+        <div className="min-w-0 text-sm">
+          <label className="block">
+            <span className={!contactCloses && isContactOverdue(item, now) ? 'font-semibold text-red-800' : 'font-medium'}>Следующий контакт{!contactCloses && isContactOverdue(item, now) ? ' просрочен' : ''}</span>
+            <input type="datetime-local" required={draft.status === 'follow_up'} disabled={contactCloses} aria-describedby={contactCloses ? 'party-inbox-contact-help' : undefined} className={`${inputClass} mt-1 disabled:bg-slate-100`} value={contactCloses ? '' : draft.nextContactAt} onChange={(event) => change('nextContactAt', event.target.value)} />
+          </label>
+          {contactCloses && <p id="party-inbox-contact-help" role="status" className={`mt-1 text-xs ${contactWillBeCleared ? 'text-amber-900' : 'text-slate-600'}`}>
+            {contactWillBeCleared ? 'Следующий контакт будет удалён при сохранении.' : 'Для решённого обращения следующий контакт не назначается.'}
+          </p>}
+        </div>
         <label className="text-sm">Состояние диалога<select className={`${inputClass} mt-1 cursor-pointer`} value={draft.status} onChange={(event) => change('status', event.target.value)}>{Object.entries(PARTY_INBOX_STATUSES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         {draft.salesStage === 'lost' && <label className="text-sm sm:col-span-2">Причина отказа<textarea required maxLength={1000} className={`${inputClass} mt-1`} value={draft.lostReason} onChange={(event) => change('lostReason', event.target.value)} /></label>}
         {draft.salesStage === 'won' && orderSelect}
@@ -221,10 +238,9 @@ function InboxDetail({ item, companyId, currentStaffId, now, options, onItemUpda
           <div className="grid gap-3 pb-2 sm:grid-cols-2">
             <label className="text-sm">Этап продажи<select className={`${inputClass} mt-1 cursor-pointer`} value={draft.salesStage} onChange={(event) => change('salesStage', event.target.value)}>{Object.entries(PARTY_INBOX_SALES_STAGES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <label className="text-sm">Ответственный<select className={`${inputClass} mt-1 cursor-pointer`} value={draft.assigneeStaffId} onChange={(event) => change('assigneeStaffId', event.target.value)}><option value="">Не назначен</option>{options.staff.map((person) => <option key={person._id} value={person._id}>{personLabel(person)}</option>)}</select></label>
-            <label className="text-sm">Связанный клиент<select className={`${inputClass} mt-1 cursor-pointer`} value={draft.clientId} onChange={(event) => change('clientId', event.target.value)}><option value="">Не связан</option>{draft.clientId && !options.clients.some((client) => String(client._id) === draft.clientId) && <option value={draft.clientId}>Связанный клиент</option>}{options.clients.map((client) => <option key={client._id} value={client._id}>{personLabel(client)}</option>)}</select></label>
+            <PartyInboxReferenceField companyId={companyId} type="client" value={draft.clientId} onChange={(id) => change('clientId', id)} disabled={busy} fallback="Связанный клиент" />
             {draft.salesStage !== 'won' && orderSelect}
           </div>
-          {options.truncated && <p className="pb-2 text-xs text-slate-600">В выборе показано до 500 клиентов и последних заказов. Ранее сохранённые связи доступны.</p>}
         </details>
       </fieldset>
       <button type="submit" aria-disabled={busy || refreshing || conflict} className={`${primaryButtonClass} aria-disabled:opacity-60`}>Сохранить обращение</button>
@@ -306,7 +322,7 @@ function InboxWorkspace({ companyId, currentStaffId }) {
     setData((previous) => ({ ...previous, items: previous.items.map((row) => row.id === item.id ? newerItem(row, item) : row) }))
   }, [])
 
-  const load = useCallback(async (page = 0) => {
+  const load = useCallback(async (page = 0, cursor = null) => {
     activeRequest.current?.abort()
     const controller = new AbortController()
     activeRequest.current = controller
@@ -315,6 +331,8 @@ function InboxWorkspace({ companyId, currentStaffId }) {
     try {
       const query = new URLSearchParams(filterKey)
       query.set('page', String(page))
+      query.set('options', 'staff')
+      if (cursor) query.set('cursor', cursor)
       const next = await request(companyId, `/api/party/inbox?${query}`, { signal: controller.signal })
       if (controller.signal.aborted || sequence !== requestSequence.current) return
       setData((previous) => {
@@ -375,9 +393,7 @@ function InboxWorkspace({ companyId, currentStaffId }) {
       }
     })
   }
-  const visible = queue.items
-    .filter((item) => (!status || item.status === status) && (!salesStage || (item.salesStage || 'new') === salesStage) && (!overdueOnly || isOverdue(item, now) || isContactOverdue(item, now)))
-    .sort((a, b) => overdueOnly ? new Date(a.overdueAt) - new Date(b.overdueAt) : new Date(b.lastActivityAt) - new Date(a.lastActivityAt))
+  const visible = queue.items.filter((item) => (!status || item.status === status) && (!salesStage || (item.salesStage || 'new') === salesStage) && (!overdueOnly || isOverdue(item, now) || isContactOverdue(item, now)))
   return <>
     <div className={mobileDetail ? 'hidden xl:block' : ''}>
     <div className="mb-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -408,7 +424,7 @@ function InboxWorkspace({ companyId, currentStaffId }) {
             {item.nextContactAt && <p className={`mt-1 text-xs ${isContactOverdue(item, now) ? 'font-semibold text-red-800' : 'text-slate-600'}`}>{isContactOverdue(item, now) ? 'Контакт просрочен' : 'Следующий контакт'} · {dateLabel(item.nextContactAt)}</p>}
           </button>)}
         </div>
-        {queue.hasMore && <button type="button" disabled={loading || searching} className={`${buttonClass} w-full`} onClick={() => load(queue.page + 1)}>Загрузить ещё обращения</button>}
+        {queue.hasMore && <button type="button" disabled={loading || searching} className={`${buttonClass} w-full`} onClick={() => load(queue.page + 1, queue.nextCursor)}>Загрузить ещё обращения</button>}
       </section>
       {selected ? <div className={mobileDetail ? 'min-w-0' : 'hidden min-w-0 xl:block'}>
         <InboxDetail key={selected.id} item={selected} companyId={companyId} currentStaffId={currentStaffId} now={now} options={data.options} onItemUpdated={updateSelected} onBack={returnToList} headingRef={headingRef} />

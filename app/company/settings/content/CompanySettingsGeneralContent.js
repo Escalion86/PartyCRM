@@ -1,7 +1,7 @@
 'use client'
 
 import Input from '@components/Input'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import useCompanySettings from '../useCompanySettings'
 import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
 import CompanySettingsBranding from './CompanySettingsBranding'
@@ -23,17 +23,14 @@ function CompanyProfileForm({ company, saving, savePatch }) {
     phone: company?.phone ?? '',
     email: company?.email ?? '',
   })
-  const profileChanged = useMemo(
-    () =>
-      ['title', 'legalTitle', 'phone', 'email'].some(
-        (key) => (profileForm[key] ?? '') !== (company?.[key] ?? '')
-      ),
-    [company, profileForm]
+  const changes = Object.fromEntries(
+    Object.entries(profileForm).filter(([key, value]) => value !== (company?.[key] ?? ''))
   )
+  const profileChanged = Object.keys(changes).length > 0
 
   const saveProfile = async () => {
     try {
-      await savePatch({ company: profileForm })
+      if (profileChanged) await savePatch({ company: changes })
     } catch {
       /* useCompanySettings shows the error; the draft stays dirty. */
     }
@@ -166,13 +163,22 @@ function OrderNumberFormatField({ value, saving, savePatch }) {
 }
 
 export default function CompanySettingsGeneralContent({ activeCompanyId }) {
-  const { company, settings, loading, saving, error, savePatch } =
+  const { company, settings, loading, saving, error, reload, savePatch } =
     useCompanySettings(activeCompanyId)
 
   if (loading) {
     return (
       <div className="rounded-2xl border border-sky-100 bg-sky-50 p-6 text-sm text-slate-500">
         Загружаем настройки компании...
+      </div>
+    )
+  }
+
+  if (!company || !settings) {
+    return (
+      <div role="alert" className="space-y-3 rounded-xl border border-red-200 p-4">
+        <p>{error || 'Не удалось получить настройки компании.'}</p>
+        <button type="button" className="min-h-11 cursor-pointer rounded border px-3" onClick={reload}>Повторить загрузку</button>
       </div>
     )
   }

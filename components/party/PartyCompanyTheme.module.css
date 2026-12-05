@@ -1,4 +1,5 @@
 .workspace {
+  --party-mobile-nav-background: #0c4a6e;
   background-color: var(--party-brand-canvas);
   color-scheme: light;
   accent-color: var(--party-brand-accent);

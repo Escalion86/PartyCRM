@@ -204,9 +204,11 @@ test('an existing source order prevents a duplicate even when the SLA state has 
 })
 
 test('actual main POST strips initialPayment before field permission checks and atomically creates one advance', async () => {
-  const state = setup(actor({})), response = await state.post()
+  const date = '2026-12-04T17:15:00.000Z'
+  const state = setup(actor({})), response = await state.post({ ...body, initialPayment: { ...body.initialPayment, date } })
   assert.equal(response.status, 201); assert.equal(state.orders.length, 1); assert.equal(state.payments.length, 1)
   assert.equal(state.payments[0].amount, 500.01); assert.equal(state.payments[0].orderId, orderId)
+  assert.equal(state.payments[0].date.toISOString(), date)
   assert.equal(state.guards.length, 1); assert.equal(Object.hasOwn(state.guards[0], 'initialPayment'), false)
   assert.equal(Object.hasOwn(state.orders[0], 'initialPayment'), false)
   assert.equal(response.body.data.clientPayment.prepaidAmount, 500.01)

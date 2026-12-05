@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
+import { parsePartyLocalDateTime } from '@helpers/partyWorkingSchedule'
 import FocusedTicketSession from './FocusedTicketSession'
 import TicketSessionSales from './TicketSessionSales'
 import usePartyUnsavedChanges, {
@@ -298,7 +299,7 @@ function ProgramEditor({ companyId, catalog, onChanged, programList }) {
   )
 }
 
-const sessionDraft = (session, catalog) => ({
+const sessionDraft = (session, catalog, timeZone) => ({
   id: session?._id || '',
   revision: session?.revision || 0,
   programId: String(session?.programId || ''),
@@ -307,14 +308,14 @@ const sessionDraft = (session, catalog) => ({
     session?.locationId ||
       (catalog.locations?.length === 1 ? catalog.locations[0]._id : '')
   ),
-  startsAt: ticketLocalDate(session?.startsAt),
-  endsAt: ticketLocalDate(session?.endsAt),
+  startsAt: ticketLocalDate(session?.startsAt, timeZone),
+  endsAt: ticketLocalDate(session?.endsAt, timeZone),
   capacity: String(session?.capacity || ''),
   status: session?.status || 'scheduled',
 })
 
-function SessionEditor({ companyId, catalog, selected, onChanged }) {
-  const [draft, setDraft] = useState(() => sessionDraft(selected, catalog))
+function SessionEditor({ companyId, catalog, selected, onChanged, timeZone }) {
+  const [draft, setDraft] = useState(() => sessionDraft(selected, catalog, timeZone))
   const [baseline, setBaseline] = useState(() => JSON.stringify(draft))
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -337,14 +338,18 @@ function SessionEditor({ companyId, catalog, selected, onChanged }) {
   }
   const submit = async (event) => {
     event.preventDefault()
-    const from = new Date(draft.startsAt),
-      to = new Date(draft.endsAt),
-      capacity = Number(draft.capacity)
+    let from, to
+    try {
+      from = parsePartyLocalDateTime(draft.startsAt, timeZone)
+      to = parsePartyLocalDateTime(draft.endsAt, timeZone)
+    } catch (cause) {
+      setError(cause.message)
+      return
+    }
+    const capacity = Number(draft.capacity)
     if (
       !draft.programId ||
       !draft.locationId ||
-      !Number.isFinite(+from) ||
-      !Number.isFinite(+to) ||
       to <= from ||
       !Number.isSafeInteger(capacity) ||
       capacity < 1
@@ -358,8 +363,8 @@ function SessionEditor({ companyId, catalog, selected, onChanged }) {
       (item) => String(item._id) === draft.programId
     )
     const payload = {
-      startsAt: from.toISOString(),
-      endsAt: to.toISOString(),
+      startsAt: from,
+      endsAt: to,
       capacity,
       status: draft.status,
       ...(draft.id
@@ -375,7 +380,7 @@ function SessionEditor({ companyId, catalog, selected, onChanged }) {
       payload
     )
     if (result) {
-      const next = sessionDraft(result.data, catalog)
+      const next = sessionDraft(result.data, catalog, timeZone)
       setDraft(next)
       setBaseline(JSON.stringify(next))
       setNotice('Сеанс сохранён.')
@@ -423,7 +428,7 @@ function SessionEditor({ companyId, catalog, selected, onChanged }) {
           disabled={locked || Boolean(draft.id)}
           onChange={(value) => set('locationId', value)}
         />
-        <TicketField label="Начало сеанса">
+        <TicketField label={`Начало сеанса · ${timeZone}`}>
           <input
             required
             type="datetime-local"
@@ -433,7 +438,7 @@ function SessionEditor({ companyId, catalog, selected, onChanged }) {
             onChange={(event) => set('startsAt', event.target.value)}
           />
         </TicketField>
-        <TicketField label="Окончание сеанса">
+        <TicketField label={`Окончание сеанса · ${timeZone}`}>
           <input
             required
             type="datetime-local"
@@ -504,7 +509,7 @@ export default function TicketingSchedule({
   onChanged,
   programList,
   initialSessionId = '',
-  timeZone,
+  timeZone = 'Europe/Moscow',
   onOpenDirectSales,
 }) {
   const [selected, setSelected] = useState(null)
@@ -584,6 +589,7 @@ export default function TicketingSchedule({
       ) : null}
       <TicketError>{cancellation.error}</TicketError>
       <FocusedTicketSession
+        timeZone={timeZone}
         companyId={companyId}
         sessionId={initialSessionId}
         revision={revision}
@@ -638,6 +644,7 @@ export default function TicketingSchedule({
       {selected && catalog.capabilities?.manage ? (
         <div className={ticketCard}>
           <SessionEditor
+            timeZone={timeZone}
             key={editorRevision}
             companyId={companyId}
             catalog={catalog}
@@ -657,7 +664,7 @@ export default function TicketingSchedule({
                 {session.title || program?.title || 'Сеанс'}
               </h3>
               <p className="text-sm text-slate-600">
-                {ticketDate(session.startsAt)} — {ticketDate(session.endsAt)}
+                {ticketDate(session.startsAt, timeZone)} — {ticketDate(session.endsAt, timeZone)} · {timeZone}
               </p>
               <p className="text-sm text-slate-600">
                 {session.status === 'canceled'
@@ -685,7 +692,7 @@ export default function TicketingSchedule({
                   <button
                     type="button"
                     className={ticketButton}
-                    aria-label={`Продажи по каналам · ${session.title || program?.title || 'Сеанс'} · ${ticketDate(session.startsAt)}`}
+                    aria-label={`Продажи по каналам · ${session.title || program?.title || 'Сеанс'} · ${ticketDate(session.startsAt, timeZone)}`}
                     onClick={(event) => openSales(session, event.currentTarget)}
                   >
                     Продажи по каналам

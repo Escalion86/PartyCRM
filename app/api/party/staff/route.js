@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getPartyStaffModel, getPartyUserModel } from '@server/partyModels'
+import { getPartyRoleModel, getPartyStaffModel, getPartyUserModel } from '@server/partyModels'
 import {
   getPartyRequestContext,
   parseJsonBody,
@@ -127,9 +127,18 @@ export async function GET(req) {
     .sort({ role: 1, secondName: 1, firstName: 1, createdAt: 1 })
     .lean()
 
-  const enrichedStaff = await enrichStaffWithLinkCandidates(staff)
+  const Roles = await getPartyRoleModel()
+  const [enrichedStaff, positions] = await Promise.all([
+    enrichStaffWithLinkCandidates(staff),
+    Roles.find({ tenantId: context.tenantId }).select('title systemKey').lean(),
+  ])
+  const byId = new Map(positions.map((position) => [String(position._id), position]))
+  const byRole = new Map(positions.filter((position) => position.systemKey).map((position) => [position.systemKey, position]))
 
-  return NextResponse.json({ success: true, data: enrichedStaff })
+  return NextResponse.json({ success: true, data: enrichedStaff.map((person) => {
+    const position = person.positionId ? byId.get(String(person.positionId)) : byRole.get(person.role)
+    return { ...person, displayPositionId: position?._id, positionTitle: position?.title || '' }
+  }) })
 }
 
 export async function POST(req) {

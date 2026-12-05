@@ -6,6 +6,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import * as taskHelpers from '../../../helpers/partyTasks.js'
 import * as presentation from '../../../helpers/partyTaskPresentation.js'
+import * as schedule from '../../../helpers/partyWorkingSchedule.js'
 import * as views from '../../../helpers/partyTaskViews.js'
 import * as focus from '../../../helpers/partyTaskFocus.js'
 
@@ -26,6 +27,7 @@ const compile = (name, overrides = {}, environment = {}) => {
   const compiledModule = { exports: {} }
   const dependencies = {
     '@helpers/partyTasks': taskHelpers,
+    '@helpers/partyWorkingSchedule': schedule,
     '@helpers/partyTaskPresentation': presentation,
     '@helpers/partyTaskViews': views,
     ...overrides,

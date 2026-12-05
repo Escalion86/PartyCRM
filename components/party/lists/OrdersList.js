@@ -22,6 +22,7 @@ import { PartyOrderCalendarReviewBadge } from '@components/party/orders/PartyOrd
 import PartyCard, {
   PartyCardActions,
   PartyCardHeader,
+  PartyCardTitle,
 } from '@components/party/PartyCard'
 import getPersonFullName from '@helpers/getPersonFullName'
 import { partyFetch } from '@helpers/partyImpersonationClient'
@@ -871,7 +872,7 @@ const OrderCard = ({
         <PartyCardHeader>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="min-w-0 break-words text-base font-semibold text-slate-900">{orderTypeTitle}</p>
+              <PartyCardTitle onOpen={onView && (() => onView(order))} className="min-w-0 break-words text-base font-semibold text-slate-900">{orderTypeTitle}</PartyCardTitle>
             </div>
             <p className="mt-1 text-sm font-medium text-slate-700">
               {formatDateTime(order.eventDate)}

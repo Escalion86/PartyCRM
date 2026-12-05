@@ -41,7 +41,7 @@ export const POST = async (req) => {
     ? { phone, flow: requestedFlow }
     : { phone }
   const confirm = await PhoneConfirms.findOne(confirmQuery)
-  if (!confirm) {
+  if (!confirm || (body.callId != null && confirm.callId !== Number(body.callId))) {
     return NextResponse.json(
       safeApiError(
         'CONFIRM_NOT_FOUND',
@@ -49,6 +49,9 @@ export const POST = async (req) => {
       ),
       { status: 404 }
     )
+  }
+  if (!confirm.expiresAt || +confirm.expiresAt <= Date.now()) {
+    return NextResponse.json(safeApiError('SMS_EXPIRED', 'Срок проверки истёк. Запустите проверку номера заново.'), { status: 410 })
   }
   const flow = confirm.flow
   const user = await findPartyUserByPhone(phone)
@@ -90,28 +93,28 @@ export const POST = async (req) => {
   }
 
   const code = generateSmsCode()
+  const sentAt = new Date()
+  const current = { _id: confirm._id, callId: confirm.callId, confirmed: false }
+  const reserved = await PhoneConfirms.updateOne(
+    { ...current, smsSendNum: confirm.smsSendNum, expiresAt: { $gt: sentAt } },
+    { $set: { code, tryNum: 0, smsSentAt: sentAt, expiresAt: getExpiresAt() }, $inc: { smsSendNum: 1 } },
+  )
+  if (!reserved.modifiedCount)
+    return NextResponse.json(safeApiError('SMS_CHANGED', 'Проверка уже обновилась. Используйте последнее SMS.'), { status: 409 })
   let sendResult
   try {
     sendResult = await sendSmsCode({ phone, code, flow })
-  } catch (error) {
-    console.error('[phone/verify/sms/send] SMS provider error', error)
-    return NextResponse.json(
-      safeApiError('SMS_SEND_ERROR', 'Не удалось отправить SMS-код'),
-      { status: 500 }
-    )
+  } catch {
+    sendResult = { ok: false, error: safeApiError('SMS_SEND_ERROR', 'Не удалось отправить SMS-код') }
   }
 
   if (!sendResult.ok) {
+    await PhoneConfirms.updateOne(
+      { ...current, code, smsSentAt: sentAt },
+      { $set: { code: confirm.code, tryNum: confirm.tryNum, smsSentAt: confirm.smsSentAt, expiresAt: confirm.expiresAt }, $inc: { smsSendNum: -1 } },
+    )
     return NextResponse.json(sendResult.error, { status: 503 })
   }
-
-  confirm.code = code
-  confirm.confirmed = false
-  confirm.tryNum = 0
-  confirm.smsSentAt = new Date()
-  confirm.smsSendNum += 1
-  confirm.expiresAt = getExpiresAt()
-  await confirm.save()
 
   return NextResponse.json(
     {

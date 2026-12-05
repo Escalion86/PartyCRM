@@ -33,8 +33,12 @@ export async function PATCH(req, { params }) {
   const body = await parseJsonBody(req)
   const confirmationStatus = String(body.confirmationStatus || '').trim()
   const staffId = String(body.staffId || '').trim()
+  const expectedStatus = confirmationStatus === 'declined'
+    ? 'pending'
+    : String(body.expectedConfirmationStatus || '').trim()
 
-  if (!ALLOWED_STATUSES.has(confirmationStatus)) {
+  if (!ALLOWED_STATUSES.has(confirmationStatus) ||
+      (expectedStatus && expectedStatus !== 'pending' && !ALLOWED_STATUSES.has(expectedStatus))) {
     return partyError(
       400,
       'partycrm_invalid_confirmation_status',
@@ -64,13 +68,19 @@ export async function PATCH(req, { params }) {
   const currentOrder = await PartyOrders.findOne({ _id: id, tenantId: membership.tenantId, 'assignedStaff.staffId': staffId }).lean()
   const accessContext = { ...membership, staff: membership.staff, position: membership.position }
   if (!currentOrder || !canPartyAccess(accessContext, { resource: 'orders', order: currentOrder }) || !canPartyAccess(accessContext, { resource: 'orders.ownAssignment', action: 'edit', order: currentOrder })) return partyError(403, 'partycrm_performer_order_access_denied', 'Нет права менять участие в этом заказе')
+  const assignmentFilter = { staffId }
+  if (expectedStatus) {
+    assignmentFilter.confirmationStatus = expectedStatus === 'pending'
+      ? { $in: ['pending', null, ''] }
+      : expectedStatus
+  }
   const order = await PartyOrders.findOneAndUpdate(
     {
       _id: id,
       tenantId: membership.tenantId,
       ...getPartyOrderWriteGuard(currentOrder),
       status: { $nin: ['canceled', 'closed'] },
-      'assignedStaff.staffId': staffId,
+      assignedStaff: { $elemMatch: assignmentFilter },
     },
     {
       $set: {
@@ -81,6 +91,7 @@ export async function PATCH(req, { params }) {
   ).lean()
 
   if (!order) {
+    if (expectedStatus) return partyError(409, 'partycrm_assignment_status_changed', 'Назначение изменилось. Проверьте текущий статус.', 'conflict')
     return partyError(
       404,
       'partycrm_performer_order_not_found',

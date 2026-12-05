@@ -1,5 +1,6 @@
 ﻿import { NextResponse } from 'next/server'
 import { getPartyUserModel } from '@server/partyModels'
+import dbConnect from '@server/dbConnect'
 import PhoneConfirms from '@models/PhoneConfirms'
 import {
   hashPartyPassword,
@@ -9,6 +10,17 @@ import {
   setPartySessionCookie,
 } from '@server/partyAuth'
 import { PARTY_WORKSPACE_TYPES } from '@server/partyEntry'
+import {
+  createPartyRegistrationToken,
+  hashPartyRegistrationToken,
+  readPartyRegistrationAttemptHash,
+  setPartyRegistrationCookie,
+} from '@server/partyRegistrationAttempt'
+
+const confirmationRequired = () => NextResponse.json(
+  { success: false, error: 'Сначала подтвердите номер телефона в этом браузере' },
+  { status: 403 }
+)
 
 export async function POST(req) {
   const body = await req.json().catch(() => ({}))
@@ -48,21 +60,17 @@ export async function POST(req) {
     )
   }
 
-  // Проверяем, что телефон подтверждён через TELEFONIP или SMS
-  const phoneConfirm = await PhoneConfirms.findOne({
+  const attemptHash = readPartyRegistrationAttemptHash(req)
+  if (!attemptHash) return confirmationRequired()
+  const confirmedAttempt = (registrationAttemptHash) => ({
     phone,
     flow: 'register',
+    registrationAttemptHash,
     confirmed: true,
+    expiresAt: { $gt: new Date() },
   })
-  if (!phoneConfirm) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: 'Сначала подтвердите номер телефона',
-      },
-      { status: 403 }
-    )
-  }
+  await dbConnect()
+  if (!(await PhoneConfirms.exists(confirmedAttempt(attemptHash)))) return confirmationRequired()
 
   const PartyUsers = await getPartyUserModel()
   const existingUser = await PartyUsers.findOne({ phone }).lean()
@@ -76,6 +84,13 @@ export async function POST(req) {
     )
   }
 
+  const passwordHash = await hashPartyPassword(password)
+  const claimHash = hashPartyRegistrationToken(createPartyRegistrationToken())
+  const claim = await PhoneConfirms.updateOne(confirmedAttempt(attemptHash), {
+    $set: { registrationAttemptHash: claimHash },
+  })
+  if (claim.modifiedCount !== 1) return confirmationRequired()
+
   let user = null
   try {
     const now = new Date()
@@ -87,7 +102,7 @@ export async function POST(req) {
     user = await PartyUsers.create({
       phone,
       email: normalizePartyEmail(body.email),
-      password: await hashPartyPassword(password),
+      password: passwordHash,
       firstName: String(body.firstName || '').trim().slice(0, 100),
       secondName: String(body.secondName || '').trim().slice(0, 100),
       interfaceRoles,
@@ -104,6 +119,10 @@ export async function POST(req) {
         { status: 409 }
       )
     }
+    // Let this browser retry a failed write without reviving an attempt replaced meanwhile.
+    await PhoneConfirms.updateOne(confirmedAttempt(claimHash), {
+      $set: { registrationAttemptHash: attemptHash },
+    }).catch(() => {})
     throw error
   }
 
@@ -126,5 +145,5 @@ export async function POST(req) {
     },
     { status: 201 }
   )
-  return setPartySessionCookie(response, user)
+  return setPartySessionCookie(setPartyRegistrationCookie(response), user)
 }

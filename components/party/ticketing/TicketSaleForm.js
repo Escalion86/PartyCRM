@@ -20,6 +20,7 @@ import {
 } from './ticketingUi'
 
 export default function TicketSaleForm({
+  timeZone = 'Europe/Moscow',
   companyId,
   catalog,
   revision,
@@ -285,7 +286,7 @@ export default function TicketSaleForm({
               <option value="">Выберите дату и время</option>
               {choices.map((item) => (
                 <option key={item._id} value={String(item._id)}>
-                  {ticketDate(item.startsAt)}
+                  {ticketDate(item.startsAt, timeZone)} · {timeZone}
                   {Number.isInteger(item.availableCount) &&
                   item.availabilityKnown !== false &&
                   !external
@@ -447,7 +448,7 @@ export default function TicketSaleForm({
           )}
         </div>
       ) : null}
-      <div className="sticky bottom-[calc(var(--party-mobile-nav-height,0px)+env(safe-area-inset-bottom))] z-20 space-y-2 rounded-xl border-t border-sky-100 bg-white p-3 shadow-sm md:bottom-0">
+      <div className="sticky bottom-[var(--party-mobile-action-overlap,0px)] z-20 space-y-2 rounded-xl border-t border-sky-100 bg-white p-3 shadow-sm md:bottom-0">
         <TicketError>{error || command.error}</TicketError>
         <div className="flex flex-wrap gap-2">
           <button

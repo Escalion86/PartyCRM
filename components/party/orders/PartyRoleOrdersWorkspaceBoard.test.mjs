@@ -10,6 +10,7 @@ import * as workflowHelpers from '../../../helpers/partyWorkflow.js'
 import * as boardHelpers from '../../../helpers/partyOrderBoard.js'
 import { canPartyResourceCalendarAccess } from '../../../helpers/partyResourceCalendar.js'
 import { PARTY_ORDER_SORT_OPTIONS } from '../../../helpers/partyOrderBooking.js'
+import { getPartyDayBounds, normalizePartyWorkingTimeZone, partyDateInZone } from '../../../helpers/partyWorkingSchedule.js'
 import { createHookHost, nodes, textOf } from './partyOrderBoardTestHost.mjs'
 
 const require = createRequire(import.meta.url)
@@ -126,6 +127,9 @@ const setup = ({
         ...boardHelpers,
         canPartyAccess,
         PARTY_ORDER_SORT_OPTIONS,
+        getPartyDayBounds,
+        normalizePartyWorkingTimeZone,
+        partyDateInZone,
         Modal: 'modal',
         canPartyResourceCalendarAccess,
         isPartyRestrictedManagementContext,
@@ -339,6 +343,27 @@ test('dirty editor is preserved while changing view and prevents board moves', a
     run.calls.some((call) => call.url.endsWith('/stage')),
     false
   )
+})
+
+test('refreshing a saved payment keeps the finance tab and payment-specific confirmation', async () => {
+  const updated = { ...record, updatedAt: '2026-10-29T11:00:00Z' }
+  let recorded = false
+  const run = setup({
+    permissions: { 'finance.payments': 'edit' },
+    api: (url) => url === `/api/party/orders/${orderId}` ? { data: recorded ? updated : record } : undefined,
+  })
+  await run.host.flush()
+  await boardNode(run.host).props.onOpen(record)
+  await run.host.flush()
+  const editor = () => [...nodes(run.host.value)].find((node) => node.type?.name === 'RoleOrderEditor')
+  assert.equal(editor().props.initialTab, 'main')
+
+  recorded = true
+  editor().props.onSaved(updated, false, 'finance', 'Платёж записан.')
+  await run.host.flush()
+  assert.equal(editor().props.initialTab, 'finance')
+  assert.equal(editor().props.order.updatedAt, updated.updatedAt)
+  assert.match(textOf(run.host.value), /Платёж записан\./)
 })
 
 test('deep link opens the canonical order and contextual options in the requested company', async () => {

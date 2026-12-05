@@ -72,7 +72,7 @@ export default function PartyTaskCard({
       <p
         className={`mt-1 text-sm ${overdue ? 'font-semibold text-red-700' : 'text-slate-500'}`}
       >
-        {getPartyTaskDueLabel(task, now)}
+        {getPartyTaskDueLabel(task, now, task.companyTimeZone)}
       </p>
       <PartyTaskOrderLinks task={task} onOpenRelated={onOpenRelated} />
       {(task.assigneeRoleId || task.assigneeStaffIds?.length > 0) && (
@@ -122,7 +122,7 @@ export default function PartyTaskCard({
             staffById.get(String(task.completedByStaffId)) ||
             'Сотрудник'}
           {task.completedAt
-            ? ` · ${new Date(task.completedAt).toLocaleString('ru-RU')}`
+            ? ` · ${new Date(task.completedAt).toLocaleString('ru-RU', { timeZone: task.companyTimeZone })}`
             : ''}
         </p>
       )}
@@ -173,7 +173,7 @@ export default function PartyTaskCard({
               )}
               <button
                 type="button"
-                className={`${button} bg-sky-600 text-white`}
+                className="min-h-11 cursor-pointer rounded-lg border border-sky-800 bg-sky-800 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-900 disabled:cursor-not-allowed disabled:opacity-50"
                 disabled={busy}
                 onClick={() =>
                   onMutate(task, { action: 'status', status: 'done' })

@@ -7,12 +7,14 @@ import {
   getPartyStaffModel,
 } from '@server/partyModels'
 import getPartyMembershipContext from '@server/getPartyMembershipContext'
-import { isValidObjectId } from '@server/partyApi'
+import { isValidObjectId, partyError } from '@server/partyApi'
 import { sanitizePartyOrderForPerformer } from '@helpers/partyPerformerOrders'
 import { getPartyOrderPerformerContactIds } from '@helpers/partyOrderContacts'
 import { buildPartyOrderAccessFilter, canPartyAccess } from '@helpers/partyRolePermissions'
 
-export async function GET() {
+const assignmentStatuses = new Set(['all', 'pending', 'confirmed', 'done', 'declined'])
+
+export async function GET(req) {
   const { sessionUser, memberships } = await getPartyMembershipContext({ excludeLocationOwners: true })
 
   if (!sessionUser?._id) {
@@ -33,24 +35,69 @@ export async function GET() {
     (membership) =>
       membership.status === 'active' &&
       !membership.isDeveloperAccess &&
-      isValidObjectId(membership.staffId)
+      isValidObjectId(membership.staffId) &&
+      canPartyAccess(membership, { resource: 'orders' })
   )
 
-  if (activeMemberships.length === 0) {
-    return NextResponse.json({ success: true, data: [] })
+  const search = new URL(req.url).searchParams
+  const companyId = search.get('companyId') || ''
+  const confirmationStatus = search.get('confirmationStatus') || 'all'
+  const page = Number(search.get('page') ?? 1)
+  const limit = Number(search.get('limit') ?? 120)
+  const offset = (page - 1) * limit
+  if (
+    (companyId && !isValidObjectId(companyId)) ||
+    !assignmentStatuses.has(confirmationStatus) ||
+    !Number.isSafeInteger(page) || page < 1 ||
+    !Number.isSafeInteger(limit) || limit < 1 || limit > 120 ||
+    !Number.isSafeInteger(offset)
+  ) return partyError(400, 'partycrm_invalid_assignment_filters', 'Проверьте фильтры назначений', 'validation')
+
+  const companies = [...new Map(activeMemberships.map((membership) => [
+    String(membership.tenantId),
+    { companyId: String(membership.tenantId), title: membership.company?.title || 'Компания' },
+  ])).values()]
+  const filteredMemberships = companyId
+    ? activeMemberships.filter((membership) => String(membership.tenantId) === companyId)
+    : activeMemberships
+  if (!filteredMemberships.length) {
+    return NextResponse.json({ success: true, data: [], companies, nextPage: null })
   }
 
+  const assignmentFilter = confirmationStatus === 'all'
+    ? {}
+    : { confirmationStatus: confirmationStatus === 'pending' ? { $in: ['pending', null, ''] } : confirmationStatus }
+
   const PartyOrders = await getPartyOrderModel()
-  const orders = await PartyOrders.find({
+  // Use schema casting for tenant, staff and location IDs before aggregation.
+  const match = PartyOrders.find({
     status: { $ne: 'canceled' },
-    $or: activeMemberships.map((membership) => ({
-      ...buildPartyOrderAccessFilter({ ...membership, staff: membership.staff, position: membership.position }),
-      'assignedStaff.staffId': String(membership.staffId),
+    $or: filteredMemberships.map((membership) => ({
+      ...buildPartyOrderAccessFilter(membership),
+      assignedStaff: { $elemMatch: { staffId: String(membership.staffId), ...assignmentFilter } },
     })),
-  })
-    .sort({ eventDate: 1, createdAt: -1 })
-    .limit(120)
-    .lean()
+  }).cast()
+  const candidates = await PartyOrders.aggregate([
+    { $match: match },
+    { $set: { orderPhase: { $switch: {
+      branches: [
+        { case: { $eq: ['$status', 'closed'] }, then: 2 },
+        { case: { $eq: [{ $ifNull: ['$eventDate', null] }, null] }, then: 1 },
+        { case: { $gte: ['$eventDate', new Date()] }, then: 0 },
+      ],
+      default: 2,
+    } } } },
+    { $set: { upcomingDate: { $cond: [{ $eq: ['$orderPhase', 0] }, '$eventDate', null] } } },
+    { $sort: { orderPhase: 1, upcomingDate: 1, eventDate: -1, createdAt: -1, _id: 1 } },
+    { $skip: offset },
+    { $limit: limit + 1 },
+    { $unset: ['orderPhase', 'upcomingDate'] },
+  ])
+  const orders = candidates.slice(0, limit)
+  const nextPage = candidates.length > limit ? page + 1 : null
+  if (!orders.length) {
+    return NextResponse.json({ success: true, data: [], companies, nextPage })
+  }
 
   const locationPairs = orders
     .map((order) => ({
@@ -176,14 +223,14 @@ export async function GET() {
 
   return NextResponse.json({
     success: true,
+    companies,
+    nextPage,
     data: orders
       .map((order) => {
-        const assignment = (order.assignedStaff ?? []).find((item) =>
-          membershipsByStaffId.has(`${String(order.tenantId)}:${String(item.staffId)}`)
-        )
-        const membership = assignment
-          ? membershipsByStaffId.get(`${String(order.tenantId)}:${String(assignment.staffId)}`)
-          : null
+        const membership = (order.assignedStaff ?? [])
+          .filter((item) => confirmationStatus === 'all' || (item.confirmationStatus || 'pending') === confirmationStatus)
+          .map((item) => membershipsByStaffId.get(`${String(order.tenantId)}:${String(item.staffId)}`))
+          .find((item) => item && canPartyAccess(item, { resource: 'orders', order }))
         if (!membership) return null
         const context = { ...membership, staff: membership.staff, position: membership.position }
         const can = (resource, action = 'read') => canPartyAccess(context, { resource, action, order })

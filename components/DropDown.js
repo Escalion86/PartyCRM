@@ -13,6 +13,7 @@ const DropDown = ({
   className,
   placement,
   renderInPortal = false,
+  keyboardMenu = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef(null)
@@ -116,6 +117,7 @@ const DropDown = ({
     if (!isOpen) return
     const rafId = requestAnimationFrame(() => {
       updateMenuPosition()
+      if (keyboardMenu) menuRef.current?.querySelector('button:not(:disabled)')?.focus()
     })
 
     const handleClick = (event) => {
@@ -143,6 +145,13 @@ const DropDown = ({
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         setIsOpen(false)
+        if (keyboardMenu) containerRef.current?.querySelector('button')?.focus()
+      } else if (keyboardMenu && ['ArrowDown', 'ArrowUp'].includes(event.key) && menuRef.current?.contains(event.target)) {
+        const items = Array.from(menuRef.current.querySelectorAll('button:not(:disabled)'))
+        if (!items.length) return
+        event.preventDefault()
+        const offset = event.key === 'ArrowDown' ? 1 : -1
+        items[(items.indexOf(event.target) + offset + items.length) % items.length].focus()
       }
     }
 
@@ -162,7 +171,7 @@ const DropDown = ({
         window.removeEventListener('resize', updateMenuPosition)
       }
     }
-  }, [isOpen, renderInPortal, turnOffAutoClose, updateMenuPosition])
+  }, [isOpen, renderInPortal, turnOffAutoClose, updateMenuPosition, keyboardMenu])
 
   useEffect(() => {
     return () => clearCloseTimeout()

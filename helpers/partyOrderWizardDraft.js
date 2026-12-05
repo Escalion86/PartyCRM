@@ -82,6 +82,7 @@ export const decodePartyOrderWizardDraft = (scope, encoded, now = Date.now()) =>
       !value.expectations.every(record) ||
       !record(value.initialPayment) || !numericInput(value.initialPayment.amount) ||
       !['transfer', 'cash', 'account'].includes(value.initialPayment.paymentMethod) ||
+      (value.initialPayment.localDateTime !== undefined && (typeof value.initialPayment.localDateTime !== 'string' || value.initialPayment.localDateTime.length > 16)) ||
       (value.createdClients && (!Array.isArray(value.createdClients) || !value.createdClients.every((person) => record(person) && typeof person._id === 'string' && typeof person.name === 'string'))) ||
       (value.clientForm && (!record(value.clientForm) || typeof value.clientForm.open !== 'boolean' || !record(value.clientForm.draft) ||
         !['firstName', 'secondName', 'thirdName', 'email'].every((key) => typeof value.clientForm.draft[key] === 'string')))

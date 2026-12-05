@@ -9,6 +9,7 @@ const code = (await readFile(new URL('../app/api/party/performer/orders/route.js
   .replace(/^import[\s\S]*?from '[^']+'\r?\n/gm, '')
   .replace('export async function GET', 'async function GET')
 const query = (value) => ({ sort() { return this }, select() { return this }, limit() { return this }, lean: async () => value })
+const request = (search = '') => ({ url: `http://localhost/api/party/performer/orders${search}` })
 
 test('performer GET hydrates customer and onsite within each tenant without querying payer or partner', async () => {
   const tenants = ['company-a', 'company-b']
@@ -29,10 +30,10 @@ test('performer GET hydrates customer and onsite within each tenant without quer
       return { sessionUser: { _id: 'user' }, memberships }
     },
     isValidObjectId: () => true,
-    getPartyOrderModel: async () => ({ find: (filter) => {
-      assert.deepEqual(filter.$or.map((part) => ({ tenantId: part.tenantId, staffId: part['assignedStaff.staffId'] })), tenants.map((tenantId) => ({ tenantId, staffId: 'staff' })))
+    getPartyOrderModel: async () => ({ find: (filter) => ({ cast: () => filter }), aggregate: async ([{ $match: filter }]) => {
+      assert.deepEqual(filter.$or.map((part) => ({ tenantId: part.tenantId, staffId: part.assignedStaff.$elemMatch.staffId })), tenants.map((tenantId) => ({ tenantId, staffId: 'staff' })))
       assert.ok(filter.$or.every((part) => part.$and), 'assignment scope must remain in every tenant branch')
-      return query(orders)
+      return orders
     } }),
     getPartyClientModel: async () => ({ find: (filter) => { filters.push(filter); return query(clients) } }),
     getPartyLocationModel: emptyModel, getPartyServiceModel: emptyModel, getPartyStaffModel: emptyModel,
@@ -40,7 +41,7 @@ test('performer GET hydrates customer and onsite within each tenant without quer
     getPartyOrderPerformerContactIds, buildPartyOrderAccessFilter, canPartyAccess,
   }
   const GET = new Function(...Object.keys(deps), `${code}\nreturn GET`)(...Object.values(deps))
-  const result = await GET()
+  const result = await GET(request())
   assert.deepEqual(filters[0].$or, tenants.flatMap((tenantId) => ['customer', 'onsite'].map((_id) => ({ _id, tenantId, status: { $ne: 'archived' } }))))
   assert.equal(result.data.length, 2)
   for (const [index, item] of result.data.entries()) {
@@ -52,4 +53,37 @@ test('performer GET hydrates customer and onsite within each tenant without quer
   }
   assert.equal(JSON.stringify(result).includes('private-'), false)
   assert.equal(JSON.stringify(result).includes('secret'), false)
+})
+
+test('performer GET filters the same assignment before pagination and exposes a next page', async () => {
+  const tenantId = 'company-a'
+  const staffId = 'staff-a'
+  const membership = { tenantId, staffId, role: 'performer', status: 'active', staff: { _id: staffId, tenantId, role: 'performer', status: 'active' } }
+  const otherTenant = { ...membership, tenantId: 'company-b', staff: { ...membership.staff, tenantId: 'company-b' } }
+  const orders = ['legacy-pending', 'pending'].map((_id) => ({ _id, tenantId, assignedStaff: [{ staffId }] }))
+  const emptyModel = async () => ({ find: () => query([]) })
+  const deps = {
+    NextResponse: { json: (body) => body },
+    getPartyMembershipContext: async () => ({ sessionUser: { _id: 'user' }, memberships: [membership, otherTenant] }),
+    isValidObjectId: () => true,
+    getPartyOrderModel: async () => ({ find: (filter) => ({ cast: () => filter }), aggregate: async (pipeline) => {
+      assert.equal(pipeline[0].$match.$or.length, 1)
+      const [branch] = pipeline[0].$match.$or
+      assert.equal(branch.tenantId, tenantId)
+      assert.deepEqual(branch.assignedStaff.$elemMatch, { staffId, confirmationStatus: { $in: ['pending', null, ''] } })
+      assert.equal(pipeline[3].$sort.orderPhase, 1)
+      assert.equal(pipeline[3].$sort.upcomingDate, 1)
+      assert.equal(pipeline[3].$sort.eventDate, -1)
+      assert.deepEqual(pipeline[4], { $skip: 1 })
+      assert.deepEqual(pipeline[5], { $limit: 2 })
+      return orders
+    } }),
+    getPartyClientModel: emptyModel, getPartyLocationModel: emptyModel, getPartyServiceModel: emptyModel, getPartyStaffModel: emptyModel,
+    sanitizePartyOrderForPerformer, getPartyOrderPerformerContactIds, buildPartyOrderAccessFilter, canPartyAccess,
+  }
+  const GET = new Function(...Object.keys(deps), `${code}\nreturn GET`)(...Object.values(deps))
+  const response = await GET(request('?companyId=company-a&confirmationStatus=pending&page=2&limit=1'))
+  assert.deepEqual(response.data.map(({ _id }) => _id), ['legacy-pending'])
+  assert.equal(response.nextPage, 3)
+  assert.deepEqual(response.companies.map(({ companyId }) => companyId), ['company-a', 'company-b'])
 })

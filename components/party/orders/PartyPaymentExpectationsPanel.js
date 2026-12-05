@@ -1,13 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
 import { canPartyAccess } from '@helpers/partyRolePermissions'
 import {
   PARTY_EXPECTATION_STATUSES,
   partyExpectationLabel,
 } from '@helpers/partyPaymentExpectations'
-import { partyDateAtTime, partyZonedParts } from '@helpers/partyWorkingSchedule'
+import { formatPartyLocalDateTime, parsePartyLocalDateTime } from '@helpers/partyWorkingSchedule'
 import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
 import PartyInitialExpectations from './PartyInitialExpectations'
 
@@ -29,21 +29,27 @@ export default function PartyPaymentExpectationsPanel({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [summaryStatus, setSummaryStatus] = useState('')
+  const summaryRequest = useRef(null)
+  const updatingSummary = summaryStatus === 'loading'
+  const pending = busy || updatingSummary
+  const hasDraft = Boolean(draft)
   const timeZone = context.company?.settings?.timeZone || 'Asia/Krasnoyarsk'
   const can = (resource, action = 'read') =>
     canPartyAccess(context, { resource, action })
   const writable = !['closed', 'canceled'].includes(order.status)
   const canIncome = can('finance.payments', 'edit')
   const canExpense = can('finance.expenses', 'edit')
-  usePartyUnsavedChanges(Boolean(draft), {
+  usePartyUnsavedChanges(hasDraft, {
     label: 'ожидаемый платёж',
     scope: companyId,
     pending: busy,
   })
   useEffect(() => {
-    onDirtyChange?.(Boolean(draft))
+    onDirtyChange?.(hasDraft || updatingSummary)
     return () => onDirtyChange?.(false)
-  }, [draft, onDirtyChange])
+  }, [hasDraft, updatingSummary, onDirtyChange])
+  useEffect(() => () => summaryRequest.current?.abort(), [companyId, order._id])
   useEffect(() => {
     const controller = new AbortController()
     apiJson(`/api/party/payment-expectations?orderId=${order._id}`, {
@@ -62,8 +68,26 @@ export default function PartyPaymentExpectationsPanel({
       })
     return () => controller.abort()
   }, [companyId, order._id, retry])
+  const refreshOrderSummary = async () => {
+    const controller = new AbortController()
+    summaryRequest.current?.abort()
+    summaryRequest.current = controller
+    setSummaryStatus('loading')
+    try {
+      const latest = await apiJson(`/api/party/orders/${order._id}`, {
+        headers: { 'x-partycrm-company-id': companyId },
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      onSaved?.(latest.data)
+      setSummaryStatus('updated')
+    } catch {
+      if (!controller.signal.aborted) setSummaryStatus('failed')
+    }
+  }
   const submit = async () => {
-    if (busy || disabled || !draft) return
+    if (pending || disabled || !draft) return
     setBusy(true)
     setError('')
     try {
@@ -75,6 +99,9 @@ export default function PartyPaymentExpectationsPanel({
               ...draft.value,
               action: draft.action,
               expectedRevision: record.revision,
+              ...(draft.action === 'fulfill'
+                ? { date: parsePartyLocalDateTime(draft.localDateTime, timeZone) }
+                : {}),
             }
       const result = await apiJson(
         draft.action === 'create'
@@ -97,18 +124,13 @@ export default function PartyPaymentExpectationsPanel({
             )
       )
       setDraft(null)
-      if (draft.action === 'fulfill') {
-        const latest = await apiJson(`/api/party/orders/${order._id}`, {
-          headers: { 'x-partycrm-company-id': companyId },
-          cache: 'no-store',
-        })
-        onSaved?.(latest.data)
-      }
     } catch (cause) {
       setError(cause.message || 'Не удалось сохранить платёж')
+      return
     } finally {
       setBusy(false)
     }
+    if (draft.action === 'fulfill') await refreshOrderSummary()
   }
   const start = (action, record) => {
     setError('')
@@ -116,11 +138,13 @@ export default function PartyPaymentExpectationsPanel({
       action,
       id: record?._id,
       key: crypto.randomUUID(),
+      ...(action === 'fulfill'
+        ? { localDateTime: formatPartyLocalDateTime(new Date(), timeZone) }
+        : {}),
       value:
         action === 'fulfill'
           ? {
               amount: record.remaining,
-              date: new Date().toISOString(),
               paymentMethod: record.paymentMethod,
               comment: record.comment,
             }
@@ -159,9 +183,6 @@ export default function PartyPaymentExpectationsPanel({
       hour: '2-digit',
       minute: '2-digit',
     })
-  const dateParts = draft?.value.date
-    ? partyZonedParts(draft.value.date, timeZone)
-    : null
   return (
     <section className="space-y-3" aria-label="Ожидания платежей">
       <h3 className="font-semibold">Ожидаемые и исполненные платежи</h3>
@@ -178,6 +199,23 @@ export default function PartyPaymentExpectationsPanel({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {summaryStatus === 'failed' ? (
+        <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          <p role="alert">Платёж записан. Не удалось обновить итог заказа.</p>
+          <button
+            type="button"
+            className={button}
+            disabled={pending || disabled || hasDraft}
+            onClick={refreshOrderSummary}
+          >
+            Обновить итог
+          </button>
+        </div>
+      ) : summaryStatus ? (
+        <p role="status" className="text-sm text-slate-600">
+          {updatingSummary ? 'Платёж записан. Обновляем итог заказа…' : 'Платёж записан.'}
+        </p>
       ) : null}
       {!records && !error ? (
         <p role="status" className="text-sm text-slate-600">
@@ -240,7 +278,7 @@ export default function PartyPaymentExpectationsPanel({
                     <button
                       type="button"
                       className={button}
-                      disabled={busy || disabled || Boolean(draft)}
+                      disabled={pending || disabled || hasDraft}
                       onClick={() => start('fulfill', record)}
                     >
                       Записать исполнение
@@ -249,7 +287,7 @@ export default function PartyPaymentExpectationsPanel({
                       <button
                         type="button"
                         className={button}
-                        disabled={busy || disabled || Boolean(draft)}
+                        disabled={pending || disabled || hasDraft}
                         onClick={() => start('edit', record)}
                       >
                         Изменить ожидание
@@ -258,7 +296,7 @@ export default function PartyPaymentExpectationsPanel({
                     <button
                       type="button"
                       className={button}
-                      disabled={busy || disabled || Boolean(draft)}
+                      disabled={pending || disabled || hasDraft}
                       onClick={() => start('cancel', record)}
                     >
                       Отменить остаток
@@ -276,7 +314,7 @@ export default function PartyPaymentExpectationsPanel({
         <button
           type="button"
           className={button}
-          disabled={busy || disabled || !records}
+          disabled={pending || disabled || !records}
           onClick={() => start('create')}
         >
           Добавить ожидание платежа
@@ -320,22 +358,10 @@ export default function PartyPaymentExpectationsPanel({
                   <input
                     type="datetime-local"
                     className={input}
-                    value={
-                      dateParts
-                        ? `${dateParts.year}-${dateParts.month}-${dateParts.day}T${dateParts.hour}:${dateParts.minute}`
-                        : ''
-                    }
-                    onChange={(event) => {
-                      if (event.target.value)
-                        edit({
-                          date: partyDateAtTime(
-                            event.target.value.slice(0, 10),
-                            event.target.value.slice(11, 16),
-                            timeZone
-                          ).toISOString(),
-                        })
-                    }}
+                    value={draft.localDateTime}
+                    onChange={(event) => setDraft((previous) => ({ ...previous, localDateTime: event.target.value }))}
                   />
+                  <span className="mt-1 block text-xs text-slate-600">По времени компании</span>
                 </label>
                 <p className="text-xs text-slate-600 sm:col-span-2">
                   Можно указать часть суммы. Остаток продолжит ожидаться.

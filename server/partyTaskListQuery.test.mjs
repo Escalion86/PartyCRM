@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import * as taskHelpers from '../helpers/partyTasks.js'
 import * as queryHelpers from '../helpers/partyTaskQuery.js'
+import { normalizePartyWorkingTimeZone } from '../helpers/partyWorkingSchedule.js'
 import { canPartyAccess, buildPartyOrderAccessFilter } from '../helpers/partyRolePermissions.js'
 
 const id = (number) => number.toString(16).padStart(24, '0')
@@ -51,7 +52,7 @@ function setup({ tasks = [], orders = [], context = owner } = {}) {
   })
   const models = Object.fromEntries(Object.keys(tables).map((name) => [name, model(name)]))
   const deps = {
-    ...taskHelpers, ...queryHelpers, canPartyAccess, buildPartyOrderAccessFilter,
+    ...taskHelpers, ...queryHelpers, normalizePartyWorkingTimeZone, canPartyAccess, buildPartyOrderAccessFilter,
     getPartyTaskModel: async () => models.Tasks,
     getPartyOrderModel: async () => models.Orders,
     getPartyStaffModel: async () => models.Staff,

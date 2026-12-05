@@ -273,6 +273,7 @@ export default function PartyLoginClient({
   const [verifyError, setVerifyError] = useState('')
   const [verifyLoading, setVerifyLoading] = useState(false)
   const [smsSent, setSmsSent] = useState(false)
+  const [smsCode, setSmsCode] = useState('')
   const [smsSending, setSmsSending] = useState(false)
   const pollRef = useRef(null)
 
@@ -347,6 +348,7 @@ export default function PartyLoginClient({
   const startPhoneVerification = async () => {
     setVerifyError('')
     setSmsSent(false)
+    setSmsCode('')
     const normalizedPhone = normalizePhone(phone)
     if (normalizedPhone.length !== 11) {
       setVerifyError('Укажите телефон в формате РФ')
@@ -383,7 +385,7 @@ export default function PartyLoginClient({
 
   const startPolling = (callId, normalizedPhone) => {
     stopPolling()
-    pollRef.current = setInterval(async () => {
+    const timer = setInterval(async () => {
       try {
         const response = await partyFetch('/api/party/auth/phone/verify/check', {
           method: 'POST',
@@ -391,7 +393,7 @@ export default function PartyLoginClient({
           body: JSON.stringify({ phone: normalizedPhone, callId }),
         })
         const payload = await response.json().catch(() => ({}))
-        if (!payload?.success) return
+        if (pollRef.current !== timer || !payload?.success) return
 
         const { confirmed, status } = payload.data
         if (confirmed) {
@@ -407,6 +409,7 @@ export default function PartyLoginClient({
         // Игнорируем ошибки поллинга
       }
     }, POLL_INTERVAL_MS)
+    pollRef.current = timer
   }
 
   const requestSmsCode = async () => {
@@ -414,10 +417,10 @@ export default function PartyLoginClient({
     setVerifyError('')
     const normalizedPhone = normalizePhone(phone)
     try {
-        const response = await partyFetch('/api/party/auth/phone/verify/sms/send', {
+      const response = await partyFetch('/api/party/auth/phone/verify/sms/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: normalizedPhone, flow: 'register' }),
+        body: JSON.stringify({ phone: normalizedPhone, flow: 'register', callId: verifyCallId }),
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok || !payload?.success) {
@@ -425,13 +428,11 @@ export default function PartyLoginClient({
         return
       }
       setSmsSent(true)
+      setSmsCode('')
+      stopPolling()
       if (payload.data?.alreadyConfirmed) {
-        stopPolling()
         setVerifyStep('confirmed')
         setRegisterStage(2)
-      }
-      if (payload.data?.debugCode) {
-        console.info('[PartyCRM dev] SMS code:', payload.data.debugCode)
       }
     } catch (err) {
       setVerifyError('Ошибка отправки SMS')
@@ -440,9 +441,31 @@ export default function PartyLoginClient({
     }
   }
 
-  const submitStage1 = (event) => {
+  const submitStage1 = async (event) => {
     event.preventDefault()
-    startPhoneVerification()
+    if (verifyLoading || smsSending) return
+    if (verifyStep === 'idle') return startPhoneVerification()
+    if (verifyStep !== 'waiting' || !smsSent) return
+    setVerifyLoading(true)
+    setVerifyError('')
+    try {
+      const response = await partyFetch('/api/party/auth/phone/verify/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: normalizePhone(phone), callId: verifyCallId, code: smsCode }),
+      })
+      const payload = await response.json()
+      if (!response.ok || !payload.data?.confirmed) {
+        setVerifyError(payload.error?.message || 'Не удалось подтвердить номер.')
+        return
+      }
+      setVerifyStep('confirmed')
+      setRegisterStage(2)
+    } catch {
+      setVerifyError('Нет связи. Проверьте подключение и повторите проверку кода.')
+    } finally {
+      setVerifyLoading(false)
+    }
   }
 
   const submitStage2 = async (event) => {
@@ -636,6 +659,7 @@ export default function PartyLoginClient({
             label="Телефон"
             value={phone}
             onChange={setPhone}
+            readOnly={verifyStep !== 'idle'}
             type="phone"
             name="phone"
             autoComplete="tel"
@@ -649,7 +673,7 @@ export default function PartyLoginClient({
                   Для регистрации необходимо подтвердить номер телефона
                 </p>
                 {verifyError && (
-                  <div className="border-danger/30 bg-danger/10 text-danger rounded-md border p-2 text-xs">
+                  <div role="alert" className="border-danger/30 bg-danger/10 text-danger rounded-md border p-2 text-xs">
                     {verifyError}
                   </div>
                 )}
@@ -677,8 +701,7 @@ export default function PartyLoginClient({
                 <div className="text-sm text-slate-600">
                   <div className="flex items-center gap-2">
                     <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-amber-500" />
-                    Ожидаем звонок
-                    {authPhoneDisplay ? ` на номер ${authPhoneDisplay}` : ''}
+                    {smsSent ? 'Введите код из последнего SMS' : `Ожидаем звонок${authPhoneDisplay ? ` на номер ${authPhoneDisplay}` : ''}`}
                   </div>
                 </div>
                 {verifyError && (
@@ -686,7 +709,7 @@ export default function PartyLoginClient({
                     {verifyError}
                   </div>
                 )}
-                {verifyAuthPhone && (
+                {!smsSent && verifyAuthPhone && (
                   <a
                     href={`tel:${verifyAuthPhone}`}
                     className={`${secondaryButtonClass} inline-flex items-center gap-2 no-underline`}
@@ -708,20 +731,25 @@ export default function PartyLoginClient({
                   </a>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  {!smsSent && (
                     <button
                       type="button"
                       onClick={requestSmsCode}
-                      disabled={smsSending}
+                      disabled={smsSending || verifyLoading}
                       className={secondaryButtonClass}
                     >
                       {smsSending
                         ? 'Отправляем SMS...'
-                        : 'Не могу принять звонок — получить SMS'}
+                        : smsSent ? 'Отправить новый код' : 'Получить код по SMS'}
                     </button>
-                  )}
+                  {smsSent && <button type="button" className={secondaryButtonClass} disabled={verifyLoading || smsSending} onClick={() => {
+                    setSmsSent(false)
+                    setSmsCode('')
+                    setVerifyError('')
+                    startPolling(verifyCallId, normalizePhone(phone))
+                  }}>Подтвердить звонком</button>}
                   <button
                     type="button"
+                    disabled={verifyLoading || smsSending}
                     onClick={() => {
                       stopPolling()
                       setVerifyStep('idle')
@@ -734,9 +762,11 @@ export default function PartyLoginClient({
                   </button>
                 </div>
                 {smsSent && (
-                  <p className="text-xs text-slate-500">
-                    SMS отправлено. Дождитесь доставки или звонка.
-                  </p>
+                  <label className="grid gap-1 text-sm font-medium">
+                    Код из SMS
+                    <input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{4,6}" maxLength={6} required autoFocus value={smsCode}
+                      onChange={(event) => setSmsCode(event.target.value.replace(/\D/g, ''))} className="min-h-11 rounded-md border border-slate-400 px-3" />
+                  </label>
                 )}
               </div>
             )}
@@ -770,6 +800,10 @@ export default function PartyLoginClient({
             >
               {verifyLoading ? 'Звоним...' : 'Подтвердить номер телефона'}
             </button>
+          ) : verifyStep === 'waiting' && smsSent ? (
+            <button type="submit" className={primaryButtonClass} disabled={verifyLoading || smsSending || smsCode.length < 4}>
+              {verifyLoading ? 'Проверяем код…' : 'Подтвердить код'}
+            </button>
           ) : verifyStep === 'calling' || verifyStep === 'waiting' ? (
             <button type="button" disabled className={primaryButtonClass}>
               Ожидаем звонок...
@@ -780,6 +814,7 @@ export default function PartyLoginClient({
             type="button"
             className={secondaryButtonClass}
             onClick={switchMode}
+            disabled={smsSending || verifyLoading}
           >
             У меня уже есть аккаунт PartyCRM
           </button>

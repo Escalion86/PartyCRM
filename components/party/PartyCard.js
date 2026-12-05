@@ -30,6 +30,22 @@ export function PartyCardHeader({ children, className = '' }) {
   )
 }
 
+export function PartyCardTitle({ children, onOpen, className = '' }) {
+  if (!onOpen) return <p className={className}>{children}</p>
+  return (
+    <button
+      type="button"
+      className={`max-w-full cursor-pointer rounded-sm text-left hover:underline focus-visible:outline-2 focus-visible:outline-sky-700 ${className}`}
+      onClick={(event) => {
+        event.stopPropagation()
+        onOpen()
+      }}
+    >
+      {children}
+    </button>
+  )
+}
+
 export function PartyCardActions({ children, className = '' }) {
   return (
     <CardActions className={`flex shrink-0 items-center gap-2 ${className}`}>

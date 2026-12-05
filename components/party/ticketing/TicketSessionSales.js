@@ -440,7 +440,7 @@ export default function TicketSessionSales({
             Продажи по каналам
           </h3>
           <p className="text-sm break-words text-slate-700">
-            {session.title || 'Сеанс'} · {ticketDate(session.startsAt)}
+            {session.title || 'Сеанс'} · {ticketDate(session.startsAt, timeZone)} · {timeZone}
           </p>
         </div>
         <button type="button" className={ticketButton} onClick={onClose}>

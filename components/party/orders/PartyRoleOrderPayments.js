@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
 import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
 import { canPartyAccess } from '@helpers/partyRolePermissions'
+import { formatPartyLocalDateTime, parsePartyLocalDateTime } from '@helpers/partyWorkingSchedule'
 import FieldHelp from '@components/FieldHelp'
 
 const control =
@@ -46,6 +47,7 @@ export default function PartyRoleOrderPayments({
   const [draft, setDraft] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const timeZone = context.company?.settings?.timeZone || 'Asia/Krasnoyarsk'
   usePartyUnsavedChanges(Boolean(draft), {
     label: 'финансовая операция',
     scope: companyId,
@@ -90,7 +92,7 @@ export default function PartyRoleOrderPayments({
           category: kind.category,
           amount: draft.amount,
           staffId: kind.id === 'payout' ? draft.staffId : null,
-          date: draft.date,
+          date: parsePartyLocalDateTime(draft.localDateTime, timeZone),
           paymentMethod: draft.paymentMethod,
           comment: draft.comment,
         }),
@@ -120,7 +122,7 @@ export default function PartyRoleOrderPayments({
             staffId: String(recipients[0]?.staffId || ''),
             paymentMethod: 'transfer',
             comment: '',
-            date: new Date().toISOString(),
+            localDateTime: formatPartyLocalDateTime(new Date(), timeZone),
             requestKey: crypto.randomUUID(),
           })
         }}
@@ -171,6 +173,17 @@ export default function PartyRoleOrderPayments({
             value={draft.amount}
             onChange={(event) => change('amount', event.target.value)}
           />
+        </label>
+        <label className="min-w-0 text-sm">
+          Дата и время операции
+          <input
+            className={control}
+            type="datetime-local"
+            required
+            value={draft.localDateTime}
+            onChange={(event) => change('localDateTime', event.target.value)}
+          />
+          <span className="mt-1 block text-xs text-slate-600">По времени компании</span>
         </label>
         {draft.kind === 'payout' ? (
           <label className="text-sm">

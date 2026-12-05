@@ -326,7 +326,7 @@ test('party performer calendar route exports only sanitized performer assignment
   assert.doesNotMatch(source, /transactions/)
 })
 
-test('party performer routes expose assignments and allow confirming and completing own work', async () => {
+test('party performer routes expose assignments and allow answering and completing own work', async () => {
   const listSource = await route('app/api/party/performer/orders/route.js')
   const statusSource = await route(
     'app/api/party/performer/orders/[id]/status/route.js'
@@ -338,17 +338,23 @@ test('party performer routes expose assignments and allow confirming and complet
   assert.match(listSource, /!membership\.isDeveloperAccess/)
   assert.match(listSource, /isValidObjectId\(membership\.staffId\)/)
   assert.match(listSource, /sanitizePartyOrderForPerformer/)
-  assert.match(listSource, /'assignedStaff\.staffId':\s*String\(membership\.staffId\)/)
+  assert.match(listSource, /assignedStaff:\s*\{\s*\$elemMatch:\s*\{\s*staffId:\s*String\(membership\.staffId\)/)
   assert.match(listSource, /tenantId:\s*pair\.tenantId/)
   assert.match(listSource, /String\(client\.tenantId\)/)
   assert.match(statusSource, /ALLOWED_STATUSES\s*=\s*new Set\(\['confirmed', 'declined', 'done'\]\)/)
   assert.match(statusSource, /getPartyMembershipContext/)
   assert.match(statusSource, /partycrm_performer_staff_access_denied/)
+  assert.match(statusSource, /partycrm_assignment_status_changed/)
   assert.match(statusSource, /'assignedStaff\.\$\.confirmationStatus':\s*confirmationStatus/)
   assert.match(workspaceSource, /Подтвердить участие/)
+  assert.match(workspaceSource, /Отказаться от участия/)
   assert.match(workspaceSource, /Отметить выполненным/)
   assert.match(workspaceSource, /confirmationStatus:\s*'confirmed'/)
+  assert.match(workspaceSource, /confirmationStatus:\s*'declined'/)
   assert.match(workspaceSource, /confirmationStatus:\s*'done'/)
+  assert.match(workspaceSource, /aria-pressed=\{statusFilter === filter.value\}/)
+  assert.match(workspaceSource, /Согласованные выплаты на экране/)
+  assert.doesNotMatch(workspaceSource, /К выплате/)
 })
 
 test('party model indexes cover membership, reminders and performer payouts', async () => {
