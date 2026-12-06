@@ -39,6 +39,25 @@ const ChevronIcon = ({ open }) => (
 
 const ServiceCard = ({ service, canManage, onEdit, onDelete }) => {
   const title = service.title || 'Без названия'
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Удалить услугу «${title}»?`)) return
+
+    setDeleteError('')
+    setDeleting(true)
+    try {
+      await onDelete(service._id)
+    } catch (error) {
+      setDeleteError(
+        error?.payload?.error?.message || 'Не удалось удалить услугу. Попробуйте ещё раз.'
+      )
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const details = (
     <>
       <span className="block text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{title}</span>
@@ -80,11 +99,23 @@ const ServiceCard = ({ service, canManage, onEdit, onDelete }) => {
               <IconActionButton icon={faPencilAlt} onClick={() => onEdit(service)} title="Редактировать услугу" size="md" />
             )}
             {onDelete && (
-              <IconActionButton icon={faTrash} onClick={() => onDelete(service._id)} title="Удалить услугу" variant="danger" size="md" />
+              <IconActionButton
+                icon={faTrash}
+                onClick={handleDelete}
+                title="Удалить услугу"
+                disabled={deleting}
+                variant="danger"
+                size="md"
+              />
             )}
           </div>
         )}
       </div>
+      {deleteError && (
+        <p role="alert" className="w-full break-words rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
+          {deleteError}
+        </p>
+      )}
     </article>
   )
 }

@@ -1643,21 +1643,13 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
 
   const deleteService = useCallback(
     async (serviceId) => {
-      if (!window.confirm('Вы уверены, что хотите удалить эту услугу?')) return
-      setSaving(true)
-      try {
-        await apiJson(
-          `/api/party/services/${serviceId}`,
-          buildCompanyRequestOptions(activeCompanyId, {
-            method: 'DELETE',
-          })
-        )
-        setServices((prev) =>
-          prev.filter((s) => String(s._id) !== String(serviceId))
-        )
-      } finally {
-        setSaving(false)
-      }
+      await apiJson(
+        `/api/party/services/${serviceId}`,
+        buildCompanyRequestOptions(activeCompanyId, { method: 'DELETE' })
+      )
+      setServices((prev) =>
+        prev.filter((service) => String(service._id) !== String(serviceId))
+      )
     },
     [activeCompanyId]
   )
