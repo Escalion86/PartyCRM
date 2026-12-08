@@ -13,7 +13,8 @@ export const dynamic = 'force-dynamic'
 
 export default async function CompanySettingsTabPage({ params }) {
   const resolvedParams = await params
-  const tab = getCompanySettingsTab(resolvedParams?.tab)
+  const legacyOrderTypes = resolvedParams?.tab === 'order-types'
+  const tab = getCompanySettingsTab(legacyOrderTypes ? 'lists' : resolvedParams?.tab)
 
   if (!tab) return notFound()
   if (tab === 'general') {
@@ -46,6 +47,7 @@ export default async function CompanySettingsTabPage({ params }) {
   ) {
     redirect('/company/settings')
   }
+  if (legacyOrderTypes) redirect('/company/settings/lists#order-types')
 
   const companies = uniquePartyCompanyMemberships(managementMemberships).map((membership) => ({ id: String(membership.tenantId), title: membership.company?.title || 'Компания', restricted: isPartyRestrictedManagementContext(membership) }))
   return <CompanySettingsPageContent activeTab={tab} companies={companies} />

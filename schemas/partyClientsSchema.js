@@ -98,6 +98,12 @@ const partyClientsSchema = {
     default: '',
     maxlength: 120,
   },
+  address: {
+    street: { type: String, trim: true, default: '', maxlength: 240 },
+    house: { type: String, trim: true, default: '', maxlength: 40 },
+    room: { type: String, trim: true, default: '', maxlength: 60 },
+    comment: { type: String, trim: true, default: '', maxlength: 500 },
+  },
   isLegalEntity: {
     type: Boolean,
     default: false,

@@ -1,5 +1,7 @@
+import { normalizeMaxContactInput } from '../helpers/maxContact.js'
+
 const PHONE_FIELDS = ['phone', 'whatsapp', 'viber']
-const TEXT_FIELDS = ['email', 'telegram', 'vk', 'instagram']
+const TEXT_FIELDS = ['email', 'telegram', 'max', 'vk', 'instagram']
 
 const REASON_SCORES = Object.freeze({
   phone: 100,
@@ -7,6 +9,7 @@ const REASON_SCORES = Object.freeze({
   viber: 90,
   email: 90,
   telegram: 65,
+  max: 65,
   vk: 60,
   instagram: 55,
 })
@@ -33,6 +36,7 @@ export const normalizePartyClientDedupeInput = (input = {}) => ({
   viber: normalizePhone(input.viber),
   email: typeof input.email === 'string' ? input.email.trim().toLowerCase() : '',
   telegram: normalizeMessenger(input.telegram),
+  max: normalizeMaxContactInput(input.max),
   vk: normalizeMessenger(input.vk),
   instagram: normalizeMessenger(input.instagram),
 })

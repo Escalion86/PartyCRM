@@ -378,6 +378,18 @@ test('scoped template read resolves applicable IDs but hides service conditions 
   assert.deepEqual(safe.applicableFieldIds, ['a'])
   assert.equal(JSON.stringify(safe).includes(service), false)
   assert.equal(template.fields[0].serviceIds[0], service)
+
+  order.status = 'closed'
+  order.eventBrief = {
+    templateSnapshot: { ...template, applicableFieldIds: ['a'], applicabilityFrozen: true },
+  }
+  const closed = await readPartyBriefTemplate(
+    { url: `https://example.test?bookingDraft=1&orderId=${orderId}` },
+    context
+  )
+  assert.deepEqual(closed.applicableFieldIds, ['a'])
+  assert.equal(closed.applicabilityFrozen, true)
+  assert.equal(JSON.stringify(closed).includes(service), false)
 })
 
 test('the brief template write boundary rejects hidden edit rights before entering its handler', async () => {

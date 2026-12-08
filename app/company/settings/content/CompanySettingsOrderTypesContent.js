@@ -2,211 +2,142 @@
 
 import { useEffect, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
-import usePartyUnsavedChanges, {
-  requestPartyLeave,
-} from '@components/party/navigation/usePartyUnsavedChanges'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 import PartyOrderTypeCreateModal from '@components/party/orders/PartyOrderTypeCreateModal'
-import CompanySettingsBriefContent from './CompanySettingsBriefContent'
 
-const input =
-  'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
 const button =
-  'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 disabled:opacity-50'
+  'min-h-11 cursor-pointer rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-60'
+
 export default function CompanySettingsOrderTypesContent({ activeCompanyId }) {
-  const [types, setTypes] = useState([])
-  const [templates, setTemplates] = useState([])
-  const [selectedId, setSelectedId] = useState('')
-  const [creating, setCreating] = useState(false)
-  const [rename, setRename] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [types, setTypes] = useState(null)
+  const [editor, setEditor] = useState(null)
   const [error, setError] = useState('')
-  const [loaded, setLoaded] = useState(false)
   const [retry, setRetry] = useState(0)
-  const selected = types.find((item) => String(item._id) === selectedId)
-  usePartyUnsavedChanges(
-    Boolean(selected && rename !== selected.title),
-    { label: 'тип заказа', scope: activeCompanyId, pending: busy }
+  const [showArchived, setShowArchived] = useState(false)
+  const visibleTypes = types?.filter(
+    (item) => showArchived || item.active !== false
   )
+  const hasArchived = types?.some((item) => item.active === false)
+
   useEffect(() => {
     const controller = new AbortController()
-    const config = {
+    apiJson('/api/party/order-types?all=true', {
       headers: { 'x-partycrm-company-id': activeCompanyId },
       cache: 'no-store',
       signal: controller.signal,
-    }
-    Promise.all([
-      apiJson('/api/party/order-types?all=true', config),
-      apiJson('/api/party/invitation-templates', config),
-    ])
-      .then(([result, invitations]) => {
-        if (!controller.signal.aborted) {
-          setTypes(result.data)
-          setTemplates(invitations.data)
-          setLoaded(true)
-          setError('')
-        }
+    })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setTypes(data)
       })
       .catch((cause) => {
-        if (!controller.signal.aborted) setError(cause.message)
+        if (!controller.signal.aborted)
+          setError(cause.message || 'Не удалось загрузить типы заказов.')
       })
     return () => controller.abort()
   }, [activeCompanyId, retry])
-  const save = async (patch) => {
-    setBusy(true)
-    setError('')
-    try {
-      const result = await apiJson('/api/party/order-types', {
-        method: 'PATCH',
-        headers: { 'x-partycrm-company-id': activeCompanyId },
-        body: JSON.stringify({ id: selectedId, expectedRevision: selected.revision, ...patch }),
-      })
-      setTypes((previous) =>
-        previous.map((item) => item._id === result.data._id ? result.data : item)
-      )
-      setSelectedId(String(result.data._id))
-      setRename(result.data.title)
-    } catch (cause) {
-      setError(cause.message)
-    } finally {
-      setBusy(false)
-    }
+
+  const onSaved = (saved) => {
+    setTypes((previous) =>
+      [
+        ...(previous || []).filter((item) => item._id !== saved._id),
+        saved,
+      ].sort((a, b) => a.title.localeCompare(b.title, 'ru'))
+    )
+    setEditor(null)
   }
+
   return (
-    <div className="space-y-5">
-      <p className="text-sm leading-6 text-slate-600">
-        Тип определяет заголовок заказа, доступные услуги и форму брифа.
-        Архивный тип сохраняется в прежних заказах.
-      </p>
-      {error ? (
-        <p role="alert" className="text-sm text-red-800">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex justify-start">
+    <section
+      id="order-types"
+      aria-labelledby="order-types-heading"
+      className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="order-types-heading" className="text-base font-semibold">
+            Типы заказов
+          </h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Брифы и шаблоны пригласительных по типам.
+          </p>
+        </div>
         <button
-          className={`${button} bg-sky-700 text-white hover:bg-sky-800`}
           type="button"
-          disabled={busy}
-          onClick={() => {
-            if (requestPartyLeave({ kind: 'record', target: 'new-type' })) setCreating(true)
-          }}
+          className={`${button} ${partyTheme.buttonPrimary}`}
+          disabled={!types}
+          onClick={() => setEditor({ orderType: null })}
         >
           Добавить тип
         </button>
       </div>
-      <label className="block text-sm">
-        Настроить тип
-        <select
-          className={`${input} cursor-pointer`}
-          disabled={busy || !loaded}
-          value={selectedId}
-          onChange={(event) => {
-            if (
-              !requestPartyLeave({ kind: 'record', target: event.target.value })
-            )
-              return
-            const next = types.find(
-              (item) => String(item._id) === event.target.value
-            )
-            setSelectedId(event.target.value)
-            setRename(next?.title || '')
-          }}
-        >
-          <option value="">
-            {loaded ? 'Выберите тип' : 'Загрузка типов…'}
-          </option>
-          {types.map((item) => (
-            <option key={String(item._id)} value={String(item._id)}>
-              {item.title}
-              {item.active ? '' : ' · архив'}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        className={button}
-        disabled={busy}
-        onClick={() => {
-          if (!requestPartyLeave({ kind: 'record', target: 'reload-types' })) return
-          setSelectedId('')
-          setRename('')
-          setLoaded(false)
-          setRetry((value) => value + 1)
-        }}
-      >
-        Обновить список
-      </button>
-      {selected ? (
-        <div className="space-y-5 border-t border-slate-200 pt-5">
-          <div className="flex flex-col items-end gap-2 sm:flex-row">
-            <label className="w-full text-sm">
-              Название типа
-              <input
-                className={input}
-                value={rename}
-                maxLength={180}
-                disabled={busy}
-                onChange={(event) => setRename(event.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className={`${button} shrink-0`}
-              disabled={busy || !rename.trim() || rename === selected.title}
-              onClick={() => save({ title: rename })}
-            >
-              Сохранить название
-            </button>
-            <button
-              type="button"
-              className={`${button} shrink-0`}
-              disabled={busy}
-              onClick={() => save({ active: !selected.active })}
-            >
-              {selected.active ? 'В архив' : 'Восстановить'}
-            </button>
-          </div>
-          <label className="block text-sm">
-            Шаблон пригласительного по умолчанию
-            <select
-              className={`${input} cursor-pointer`}
-              disabled={busy}
-              value={selected.invitationTemplateId || ''}
-              onChange={(event) =>
-                save({ invitationTemplateId: event.target.value || null })
-              }
-            >
-              <option value="">Без шаблона по умолчанию</option>
-              {templates.map((item) => (
-                <option key={String(item._id)} value={String(item._id)}>
-                  {item.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <h2 className="text-lg font-semibold">Бриф «{selected.title}»</h2>
-          <CompanySettingsBriefContent
-            key={selectedId}
-            activeCompanyId={activeCompanyId}
-            orderTypeId={selectedId}
-          />
+      {error ? (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-red-800">
+            {error}
+          </p>
+          <button
+            type="button"
+            className={`${button} border border-slate-300 hover:bg-slate-100`}
+            onClick={() => {
+              setError('')
+              setRetry((value) => value + 1)
+            }}
+          >
+            Повторить загрузку
+          </button>
         </div>
-      ) : null}
-      {creating && (
+      ) : !types ? (
+        <p role="status" className="mt-4 text-sm text-slate-600">
+          Загрузка типов заказов…
+        </p>
+      ) : (
+        <>
+          {hasArchived && (
+            <label className="mt-2 inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(event) => setShowArchived(event.target.checked)}
+              />
+              Показать архивные
+            </label>
+          )}
+          {visibleTypes.length ? (
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleTypes.map((item) => (
+                <li key={item._id} className="min-w-0">
+                  <button
+                    type="button"
+                    className={`${button} flex h-full w-full items-center justify-between gap-2 border border-slate-200 bg-white text-left hover:bg-slate-100`}
+                    onClick={() => setEditor({ orderType: item })}
+                  >
+                    <span className="min-w-0 break-words">{item.title}</span>
+                    {item.active === false && (
+                      <span className="shrink-0 text-xs text-slate-600">
+                        В архиве
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-4 text-sm text-slate-600">
+              {hasArchived
+                ? 'Все типы заказов в архиве.'
+                : 'Добавьте первый тип заказа.'}
+            </p>
+          )}
+        </>
+      )}
+      {editor && (
         <PartyOrderTypeCreateModal
           companyId={activeCompanyId}
-          onClose={() => setCreating(false)}
-          onCreated={(type) => {
-            const id = String(type._id)
-            setTypes((previous) => [...previous.filter((item) => String(item._id) !== id), type])
-            setSelectedId(id)
-            setRename(type.title)
-            setCreating(false)
-            if (!loaded) setRetry((value) => value + 1)
-          }}
+          orderType={editor.orderType}
+          onClose={() => setEditor(null)}
+          onSaved={onSaved}
         />
       )}
-    </div>
+    </section>
   )
 }

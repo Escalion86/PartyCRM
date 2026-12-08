@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { normalizePartyServiceConfiguration } from '@helpers/partyServiceConfiguration'
 import { getPartyOrderModel, getPartyServiceModel } from '@server/partyModels'
 import { validatePartyServiceBookingSettings } from '@server/partyOrderTypes'
+import { validatePartyServiceGroup } from '@server/partyServiceGroups'
 import {
   getPartyRequestContext,
   isValidObjectId,
@@ -50,7 +51,10 @@ export const PUT = async (req, { params }) => {
 
   const body = await parseJsonBody(req)
   let patch
-  try { patch = { ...pickServicePatch(body), ...await validatePartyServiceBookingSettings(body, context.tenantId) } }
+  try {
+    await validatePartyServiceGroup(context.tenantId, body.groupId)
+    patch = { ...pickServicePatch(body), ...await validatePartyServiceBookingSettings(body, context.tenantId) }
+  }
   catch (cause) { return partyError(cause.status || 400, cause.code || 'partycrm_service_invalid', cause.status ? cause.message : 'Проверьте настройки услуги', 'validation') }
   if (patch.title === '') {
     return partyError(

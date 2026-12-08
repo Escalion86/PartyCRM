@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faXmark } from '@fortawesome/free-solid-svg-icons/faXmark'
 import cn from 'classnames'
+import partyTheme from './party/PartyCompanyTheme.module.css'
 
 const isAvailableFocusTarget = (element) =>
   element && typeof element.focus === 'function' &&
@@ -164,7 +165,10 @@ const Modal = ({
   const dialog = (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 focus:outline-none md:items-center"
+      className={cn(
+        'fixed inset-0 z-50 flex items-stretch justify-center bg-black/50 focus:outline-none md:items-center',
+        isParty && partyTheme.dialog
+      )}
       onClick={handleBackdropClick}
       onKeyDown={handleKeyDown}
       inert={inactive || undefined}

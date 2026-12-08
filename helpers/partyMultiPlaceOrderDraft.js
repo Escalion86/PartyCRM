@@ -79,7 +79,9 @@ export const previewPartyOrderPlaceDraft = ({ place, location, servicesById, sav
   const dateEnd = Number.isFinite(date(eventDate)) && duration > 0 && duration <= 10080
     ? new Date(date(eventDate) + programMinutes * 60000).toISOString() : place.rental?.endsAt
   const timed = Boolean(place.eventDate || place.rental)
-  const timeError = duration > 10080 || !Number.isSafeInteger(rentalMinutes) || rentalMinutes < 1 || rentalMinutes > 10080
+  const invalidDuration = duration > 10080 || !Number.isSafeInteger(rentalMinutes) || rentalMinutes < 1 || rentalMinutes > 10080
+  const shortRental = !invalidDuration && rentalMinutes < duration
+  const timeError = invalidDuration
     ? `Проверьте длительность в месте «${title}». Допустимо от 1 минуты до 7 дней.`
     : timed && (!place.rental || !eventDate || !dateEnd || date(eventDate) < date(place.rental.startsAt) || date(dateEnd) > date(place.rental.endsAt))
       ? `Аренда места «${title}» должна вмещать всю программу.`
@@ -105,7 +107,7 @@ export const previewPartyOrderPlaceDraft = ({ place, location, servicesById, sav
   const guestError = guestCount != null && (!Number.isSafeInteger(guestCount) || guestCount < 1 || guestCount > 100000 || (capacity > 0 && guestCount > capacity))
     ? `Проверьте число гостей в месте «${title}»${capacity > 0 ? `. Вместимость до ${capacity} чел.` : '.'}`
     : ''
-  return { place, location, title, lines, duration, rentalMinutes, eventDate, dateEnd, serviceError, timeError, timed, placeError, guestError, definition, pricingSnapshot, locationConfiguration }
+  return { place, location, title, lines, duration, rentalMinutes, eventDate, dateEnd, serviceError, timeError, shortRental, timed, placeError, guestError, definition, pricingSnapshot, locationConfiguration }
 }
 
 export const serializePartyOrderPlaceDrafts = (previews) => previews.map(({ place, eventDate, lines }) => ({

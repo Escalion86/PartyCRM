@@ -4,8 +4,7 @@ import { useState, useCallback, useMemo } from 'react'
 import Modal from '@components/Modal'
 import Input from '@components/Input'
 import Select from '@components/Select'
-import InputWrapper from '@components/InputWrapper'
-import AddIconButton from '@components/AddIconButton'
+import PartySelectWithAdd from '@components/party/inputs/PartySelectWithAdd'
 import { useAtomValue, useSetAtom } from 'jotai'
 import serviceGroupsAtom from '@state/atoms/serviceGroupsAtom'
 import { apiJson } from '@helpers/apiClient'
@@ -13,6 +12,7 @@ import useUnsavedChanges from '@helpers/useUnsavedChanges'
 import { normalizePartyServiceConfiguration } from '@helpers/partyServiceConfiguration'
 import PartyServiceBookingSettings from '@components/party/services/PartyServiceBookingSettings'
 import PartyServiceConfigurationEditor from '@components/party/services/PartyServiceConfigurationEditor'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 
 const specializationOptions = [
   { value: 'animator', label: 'Аниматор' },
@@ -43,6 +43,7 @@ export function ServiceCreateModal({
   const [parameterModalOpen, setParameterModalOpen] = useState(false)
   const [groupDraft, setGroupDraft] = useState({ title: '', order: 0 })
   const [groupSaving, setGroupSaving] = useState(false)
+  const [groupError, setGroupError] = useState('')
   const [submitError, setSubmitError] = useState('')
   const hasUnsavedChanges = useUnsavedChanges(serviceDraft, open)
   const hasUnsavedGroupChanges = useUnsavedChanges(groupDraft, groupModalOpen)
@@ -70,6 +71,7 @@ export function ServiceCreateModal({
   ]
 
   const handleGroupCreate = useCallback(async () => {
+    setGroupError('')
     setGroupSaving(true)
     try {
       const response = await apiJson('/api/party/service-groups', {
@@ -84,8 +86,7 @@ export function ServiceCreateModal({
       setGroupModalOpen(false)
       setGroupDraft({ title: '' })
     } catch (err) {
-      console.error('Ошибка создания группы:', err)
-      alert(err.message || 'Не удалось создать группу')
+      setGroupError(err.message || 'Не удалось создать группу')
     } finally {
       setGroupSaving(false)
     }
@@ -122,7 +123,7 @@ export function ServiceCreateModal({
         </button>
         <button
           type="button"
-          className="px-4 py-2 text-sm font-semibold text-white transition rounded cursor-pointer bg-sky-600 hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+          className={`${partyTheme.buttonPrimary} min-h-11 rounded px-4 py-2 text-sm font-semibold`}
           disabled={saving}
           onClick={handleSubmit}
         >
@@ -137,7 +138,7 @@ export function ServiceCreateModal({
       <Modal
         open={open}
         onClose={onClose}
-        inactive={parameterModalOpen}
+        inactive={parameterModalOpen || groupModalOpen}
         hasUnsavedChanges={hasUnsavedChanges}
         title={title}
         tone="party"
@@ -154,46 +155,20 @@ export function ServiceCreateModal({
             tone="party"
             required
           />
-          <InputWrapper label="Группа" tone="party">
-            <div className="relative flex items-center flex-1">
-              <select
-                className="w-full px-1 text-black bg-transparent outline-none appearance-none cursor-pointer peer"
-                value={serviceDraft.groupId || ''}
-                onChange={(e) => handleChange('groupId')(e.target.value)}
-              >
-                {groupOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <div className="text-gray-400 pointer-events-none shrink-0">
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M19 9l-7 7-7-7"
-                  />
-                </svg>
-              </div>
-              <AddIconButton
-                onClick={() => {
-                  setGroupDraft({ title: '', order: 0 })
-                  setGroupModalOpen(true)
-                }}
-                title="Создать группу"
-                size="xs"
-                tone="party"
-                className="shrink-0"
-              />
-            </div>
-          </InputWrapper>
+          <PartySelectWithAdd
+            label="Группа"
+            addLabel="Создать группу"
+            value={serviceDraft.groupId || ''}
+            disabled={saving}
+            onChange={(event) => handleChange('groupId')(event.target.value)}
+            onAdd={() => {
+              setGroupDraft({ title: '', order: 0 })
+              setGroupError('')
+              setGroupModalOpen(true)
+            }}
+          >
+            {groupOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </PartySelectWithAdd>
           <Select
             label="Специализация"
             value={serviceDraft.specialization || 'other'}
@@ -233,7 +208,8 @@ export function ServiceCreateModal({
       {/* Group creation modal */}
       <Modal
         open={groupModalOpen}
-        onClose={() => setGroupModalOpen(false)}
+        onClose={() => { if (!groupSaving) setGroupModalOpen(false) }}
+        disableBackdropClick={groupSaving}
         hasUnsavedChanges={hasUnsavedGroupChanges}
         title="Новая группа услуг"
         tone="party"
@@ -244,12 +220,13 @@ export function ServiceCreateModal({
               type="button"
               className="px-4 py-2 text-sm font-semibold text-gray-700 transition border border-gray-300 rounded cursor-pointer hover:bg-gray-50"
               onClick={requestClose}
+              disabled={groupSaving}
             >
               Отмена
             </button>
             <button
               type="button"
-              className="px-4 py-2 text-sm font-semibold text-white transition rounded cursor-pointer bg-sky-600 hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+              className={`${partyTheme.buttonPrimary} min-h-11 rounded px-4 py-2 text-sm font-semibold`}
               disabled={groupSaving || !groupDraft.title.trim()}
               onClick={handleGroupCreate}
             >
@@ -259,6 +236,7 @@ export function ServiceCreateModal({
         )}
       >
         <div className="flex flex-col gap-2">
+          {groupError && <p role="alert" className="text-sm text-red-800">{groupError}</p>}
           <Input
             label="Название группы"
             value={groupDraft.title}

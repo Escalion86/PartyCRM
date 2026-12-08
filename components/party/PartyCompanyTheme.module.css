@@ -33,6 +33,7 @@
 .workspace :global(.ring-sky-300) { --tw-ring-color: var(--party-brand-border); }
 .workspace :global(.ring-sky-500) { --tw-ring-color: var(--party-brand-accent); }
 .workspace :global(.hover\:bg-sky-50):hover { background-color: var(--party-brand-soft); }
+.workspace :global(.hover\:bg-sky-100):hover { background-color: var(--party-brand-border); }
 .workspace :global(.hover\:bg-sky-700):hover,
 .workspace :global(.hover\:bg-sky-800):hover { background-color: var(--party-brand-hover); }
 .workspace :global(.focus\:ring-sky-200):focus { --tw-ring-color: var(--party-brand-accent); }
@@ -44,6 +45,62 @@
 .workspace :global(.focus-visible\:ring-sky-500):focus-visible { --tw-ring-color: var(--party-brand-accent); }
 .workspace :global(.focus-visible\:outline-sky-600):focus-visible { outline-color: var(--party-brand-accent); }
 .workspace :global(.focus-visible\:outline-sky-200):focus-visible { outline-color: var(--party-brand-light); }
+
+.buttonPrimary {
+  border: 1px solid var(--party-brand-accent, #0369a1);
+  background-color: var(--party-brand-accent, #0369a1);
+  color: #fff;
+}
+
+.buttonPrimary:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--party-brand-hover, #075985);
+  background-color: var(--party-brand-hover, #075985);
+}
+
+.buttonSecondary {
+  border: 1px solid var(--party-brand-border, #bae6fd);
+  background-color: #fff;
+  color: var(--party-brand-ink, #0c4a6e);
+}
+
+.buttonSecondary:hover:not(:disabled, [aria-disabled='true']) {
+  background-color: var(--party-brand-soft, #f0f9ff);
+}
+
+.buttonPrimary, .buttonSecondary {
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms, color 150ms;
+}
+
+.buttonPrimary:focus-visible, .buttonSecondary:focus-visible,
+:is(.workspace, .dialog) :global(:where(button, a, [role='button']).text-white:not(.focus-visible\:outline-sky-200)):focus-visible {
+  outline: 2px solid var(--party-brand-accent, #0369a1);
+  outline-offset: 2px;
+}
+
+.buttonPrimary:disabled, .buttonSecondary:disabled,
+.buttonPrimary[aria-disabled='true'], .buttonSecondary[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+:is(.workspace, .dialog) :global(:where(button, a, [role='button']).text-white),
+:is(.workspace, .dialog) :global(:where(button, a, [role='button']).hover\:text-white:hover) {
+  color: #fff;
+}
+
+/* Dialogs are portaled outside the workspace and use the default palette. */
+.dialog :global(:where(button, a, [role='button']).text-white:is(.bg-sky-500, .bg-sky-600, .bg-sky-700):not(:disabled, [aria-disabled='true'])) {
+  background-color: var(--party-brand-accent, #0369a1);
+}
+
+.dialog :global(:where(button, a, [role='button']).text-white:is(.hover\:bg-sky-700, .hover\:bg-sky-800):hover:not(:disabled)) {
+  background-color: var(--party-brand-hover, #075985);
+}
+
+:is(.workspace, .dialog) :global(:where(button, a, [role='button']).hover\:bg-sky-600.hover\:text-white:hover) {
+  background-color: var(--party-brand-accent, #0369a1);
+}
 
 .workspace :global(button:disabled),
 .workspace :global(button[aria-disabled='true']) { cursor: not-allowed; }

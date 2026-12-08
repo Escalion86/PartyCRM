@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
 import { partyDateInZone } from '@helpers/partyWorkingSchedule'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 
 const button =
-  'min-h-11 cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50'
+  'min-h-11 cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50'
 const calendarSelect =
   'mt-1 min-h-11 w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:cursor-not-allowed'
 const monthFormatter = new Intl.DateTimeFormat('ru-RU', {
@@ -28,6 +29,7 @@ export default function PartyOrderAvailabilityPicker({
   disabled,
   refreshKey,
   onSelect,
+  onSelectionUnavailable,
 }) {
   const [month, setMonth] = useState(() =>
     partyDateInZone(selectedStart || new Date(), timeZone).slice(0, 7)
@@ -36,7 +38,8 @@ export default function PartyOrderAvailabilityPicker({
     selectedStart ? partyDateInZone(selectedStart, timeZone) : ''
   )
   const [retry, setRetry] = useState(0)
-  const [state, setState] = useState({ key: '', data: null, error: '' })
+  const [state, setState] = useState({ key: '', scope: '', data: null, error: '' })
+  const [unavailable, setUnavailable] = useState(false)
   const [calendarYear, calendarMonth] = month.split('-')
   const firstYear = Math.max(1, Number(calendarYear) - 10)
   const lastYear = Math.min(9999, Number(calendarYear) + 10)
@@ -44,12 +47,15 @@ export default function PartyOrderAvailabilityPicker({
     { length: lastYear - firstYear + 1 },
     (_, index) => String(firstYear + index).padStart(4, '0')
   )
-  const key = JSON.stringify([
+  const scope = JSON.stringify([
     companyId,
     orderId,
     month,
     placeType,
     locationId,
+  ])
+  const key = JSON.stringify([
+    scope,
     durationMinutes,
     refreshKey,
     retry,
@@ -58,8 +64,19 @@ export default function PartyOrderAvailabilityPicker({
     month &&
     Number.isSafeInteger(Number(durationMinutes)) &&
     Number(durationMinutes) > 0 &&
+    Number(durationMinutes) <= 10080 &&
     (placeType === 'client_address' || locationId)
   )
+  const receive = useEffectEvent((data, resultKey, resultScope) => {
+    const sameStart = (slot) => Date.parse(slot.startsAt) === Date.parse(selectedStart)
+    if (!disabled && selectedStart && data.configured && state.scope === resultScope &&
+        state.data?.days?.some(({ slots }) => slots.some(sameStart)) &&
+        !data.days.some(({ slots }) => slots.some(sameStart))) {
+      setUnavailable(true)
+      onSelectionUnavailable?.()
+    }
+    setState({ key: resultKey, scope: resultScope, data, error: '' })
+  })
   useEffect(() => {
     if (!valid) return
     const controller = new AbortController()
@@ -82,15 +99,15 @@ export default function PartyOrderAvailabilityPicker({
       })
         .then((result) => {
           if (!controller.signal.aborted)
-            setState({ key, data: result.data, error: '' })
+            receive(result.data, key, scope)
         })
         .catch((cause) => {
           if (!controller.signal.aborted)
-            setState({
+            setState((previous) => ({
+              ...previous,
               key,
-              data: null,
               error: cause.message || 'Не удалось проверить свободное время',
-            })
+            }))
         })
     }, 250)
     return () => {
@@ -106,9 +123,17 @@ export default function PartyOrderAvailabilityPicker({
     durationMinutes,
     valid,
     key,
+    scope,
   ])
   const current = state.key === key
-  const data = current ? state.data : null
+  const data = state.scope === scope ? state.data : null
+  const pending = valid && !current
+  const ready = valid && current && !state.error
+  const daysInMonth = new Date(Date.UTC(Number(calendarYear), Number(calendarMonth), 0)).getUTCDate()
+  const days = data?.days || Array.from({ length: daysInMonth }, (_, index) => ({
+    date: `${month}-${String(index + 1).padStart(2, '0')}`,
+    slots: [],
+  }))
   const selectedDay = data?.days?.find((entry) => entry.date === day)
   const time = (value) =>
     new Date(value).toLocaleTimeString('ru-RU', {
@@ -164,9 +189,9 @@ export default function PartyOrderAvailabilityPicker({
         <p className="text-sm text-slate-600">
           Выберите место и длительность, чтобы увидеть доступное время.
         </p>
-      ) : !current ? (
+      ) : pending ? (
         <p role="status" className="text-sm text-slate-600">
-          Проверка свободного времени…
+          {data ? 'Пересчитываем свободное время…' : 'Проверяем свободное время…'}
         </p>
       ) : state.error ? (
         <div role="alert" className="text-sm text-red-800">
@@ -179,14 +204,18 @@ export default function PartyOrderAvailabilityPicker({
             Повторить проверку
           </button>
         </div>
-      ) : !data?.configured ? (
+      ) : ready && !data?.configured ? (
         <p
           role="status"
           className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950"
         >
           {data?.notice}
         </p>
-      ) : (
+      ) : null}
+      {unavailable && !selectedStart && (
+        <p role="status" className="text-sm text-amber-900">Прежнее время недоступно. Выберите новый интервал.</p>
+      )}
+      {(!ready || data?.configured) && (
         <>
           <p className="text-xs text-slate-600">
             Свободные дни для всего интервала. Часовой пояс: {timeZone}.
@@ -206,22 +235,22 @@ export default function PartyOrderAvailabilityPicker({
             {Array.from({ length: offset }, (_, index) => (
               <span key={`empty-${index}`} />
             ))}
-            {data.days.map((entry) => (
+            {days.map((entry) => (
               <button
                 key={entry.date}
                 type="button"
-                aria-label={`${entry.date}: ${entry.slots.length ? 'есть свободное время' : 'нет свободного времени'}`}
+                aria-label={ready ? `${entry.date}: ${entry.slots.length ? 'есть свободное время' : 'нет свободного времени'}` : entry.date}
                 aria-pressed={day === entry.date}
-                disabled={disabled || !entry.slots.length}
-                className={`${button} px-1 ${day === entry.date ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-200 bg-white text-sky-900'}`}
+                disabled={disabled || !ready || !entry.slots.length}
+                className={`${button} px-1 ${day === entry.date ? partyTheme.buttonPrimary : 'border-slate-200 bg-white text-sky-900'}`}
                 onClick={() => setDay(entry.date)}
               >
                 {Number(entry.date.slice(-2))}
               </button>
             ))}
           </div>
-          {selectedDay ? (
-            <section className="space-y-3" aria-label="Доступное время дня">
+          {day ? (
+            <section className="space-y-3" aria-label="Доступное время дня" aria-busy={pending}>
               <h3 className="text-sm font-semibold">
                 {new Date(`${day}T12:00:00Z`).toLocaleDateString('ru-RU', {
                   day: 'numeric',
@@ -230,19 +259,23 @@ export default function PartyOrderAvailabilityPicker({
                 : выберите интервал
               </h3>
               <div className="grid gap-2 sm:grid-cols-3">
-                {selectedDay.slots.map((slot) => (
+                {selectedDay?.slots.map((slot) => (
                   <button
                     key={slot.startsAt}
                     type="button"
-                    className={`${button} ${selectedStart === slot.startsAt ? 'border-sky-700 bg-sky-700 text-white' : 'border-sky-200 text-sky-900 hover:bg-sky-50'}`}
-                    aria-pressed={selectedStart === slot.startsAt}
-                    disabled={disabled}
-                    onClick={() => onSelect(slot)}
+                    className={`${button} ${Date.parse(selectedStart) === Date.parse(slot.startsAt) ? partyTheme.buttonPrimary : 'border-sky-200 text-sky-900 hover:bg-sky-50'}`}
+                    aria-pressed={Date.parse(selectedStart) === Date.parse(slot.startsAt)}
+                    disabled={disabled || !ready}
+                    onClick={() => {
+                      setUnavailable(false)
+                      onSelect(slot)
+                    }}
                   >
                     {time(slot.startsAt)} — {time(slot.endsAt)}
                   </button>
                 ))}
               </div>
+              {ready && !selectedDay?.slots.length && <p className="text-sm text-slate-600">В этот день нет свободного времени. Выберите другой день.</p>}
             </section>
           ) : (
             <p className="text-sm text-slate-600">

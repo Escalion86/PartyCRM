@@ -1,47 +1,29 @@
 import { getPartyOrderTypeModel, getPartyCompanyModel } from './partyModels'
 import { partyBookingFailure } from '../helpers/partyOrderBooking.js'
+import {
+  hasUnreconciledPartyOrderTypes,
+  normalizePartyOrderTypeTitle,
+  reconcileLegacyPartyOrderTypes,
+} from './partyOrderTypesMigration.js'
 
-export const normalizePartyOrderTypeTitle = (title) =>
-  String(title || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLocaleLowerCase('ru')
+export { normalizePartyOrderTypeTitle }
 
 // Only the explicit legacy dictionary is imported. Arbitrary order titles are not types.
 export const ensurePartyOrderTypes = async (company) => {
   const Types = await getPartyOrderTypeModel()
-  if (company.settings?.orderTypesMigrated === true) return Types
+  if (!hasUnreconciledPartyOrderTypes(company.settings)) return Types
   const Companies = await getPartyCompanyModel()
   const persisted = await Companies.findOne({ _id: company._id })
-    .select('settings.orderTypesMigrated')
+    .select('settings.orderTypes settings.orderTypesReconciled')
     .lean()
-  if (persisted?.settings?.orderTypesMigrated === true) return Types
-  const titles = [
-    ...new Set(
-      (company.settings?.orderTypes || [])
-        .map((value) => String(value?.title || value || '').trim())
-        .filter(Boolean)
-    ),
-  ]
-  if (titles.length) {
+  if (persisted && hasUnreconciledPartyOrderTypes(persisted.settings)) {
     await Types.init()
-    for (const title of titles) {
-      const normalizedTitle = normalizePartyOrderTypeTitle(title)
-      try {
-        await Types.updateOne(
-          { tenantId: company._id, normalizedTitle },
-          { $setOnInsert: { title, active: true, revision: 0 } },
-          { upsert: true }
-        )
-      } catch (cause) {
-        if (cause.code !== 11000) throw cause
-      }
-    }
+    await reconcileLegacyPartyOrderTypes({
+      db: Types.db.db,
+      company: persisted,
+      apply: true,
+    })
   }
-  await Companies.updateOne(
-    { _id: company._id },
-    { $set: { 'settings.orderTypesMigrated': true } }
-  )
   return Types
 }
 

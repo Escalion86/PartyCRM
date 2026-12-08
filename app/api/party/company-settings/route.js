@@ -18,6 +18,13 @@ import {
   normalizeCompanySettings,
 } from '@helpers/companySettings'
 
+const withoutLegacyOrderTypes = ({
+  orderTypes: _orderTypes,
+  orderTypesMigrated: _orderTypesMigrated,
+  orderTypesReconciled: _orderTypesReconciled,
+  ...settings
+}) => settings
+
 export async function GET(req) {
   const { context, error } = await getPartyRequestContext({
     req,
@@ -51,7 +58,7 @@ export async function GET(req) {
     data: {
       company: normalizeCompanyProfile(company ?? {}),
       settings: serializePartyCompanySettingsForResponse(
-        normalizeCompanySettings(company?.settings ?? {}),
+        withoutLegacyOrderTypes(normalizeCompanySettings(company?.settings ?? {})),
         { allowCalendarSync: access.allowCalendarSync }
       ),
       access: serializedAccess,
@@ -67,6 +74,8 @@ export async function PATCH(req) {
   if (error) return error
 
   const body = await parseJsonBody(req)
+  if (Object.hasOwn(body, 'orderTypes'))
+    return partyError(400, 'partycrm_order_types_catalog_required', 'Изменяйте типы заказов в разделе «Списки».', 'validation')
   if (Object.hasOwn(body, 'branding')) {
     const brandingError = validatePartyCompanyBranding(body.branding)
     if (brandingError) return partyError(400, 'partycrm_invalid_branding', brandingError, 'validation')
@@ -97,7 +106,7 @@ export async function PATCH(req) {
       return partyError(503, 'partycrm_ticketing_storage_unavailable', 'Не удалось проверить готовность сервера. Настройка не изменена.')
     }
   }
-  const isGenericSetting = (key) => !['inboxSchedule', 'inboxScheduleRevision', 'workingSchedule', 'bookingScheduleRevision', 'orderTypesMigrated', '__proto__', 'constructor', 'prototype'].includes(key)
+  const isGenericSetting = (key) => !['inboxSchedule', 'inboxScheduleRevision', 'workingSchedule', 'bookingScheduleRevision', 'orderTypes', 'orderTypesMigrated', 'orderTypesReconciled', '__proto__', 'constructor', 'prototype'].includes(key)
     && !key.includes('.') && !key.startsWith('$')
   const settingsPatch = Object.fromEntries(
     Object.entries(rawSettingsPatch).filter(([key]) => isGenericSetting(key))
@@ -148,7 +157,7 @@ export async function PATCH(req) {
         ...company,
         ...companySet,
       }),
-      settings: serializePartyCompanySettingsForResponse(nextSettings, {
+      settings: serializePartyCompanySettingsForResponse(withoutLegacyOrderTypes(nextSettings), {
         allowCalendarSync: access.allowCalendarSync,
       }),
       access: serializedAccess,

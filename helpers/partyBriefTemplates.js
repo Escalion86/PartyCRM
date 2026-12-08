@@ -37,6 +37,18 @@ export const PARTY_LEGACY_BRIEF_FIELDS = Object.freeze(
   }))
 )
 
+export const PARTY_BRIEF_COMMENT_FIELD = Object.freeze({
+  id: '_party_event_comment',
+  label: 'Комментарий к мероприятию',
+  type: 'textarea',
+  required: false,
+})
+
+export const selectPartyOrderBriefTemplate = (typeTemplate, companyTemplate) =>
+  typeTemplate ? { ...typeTemplate, briefSource: 'type' }
+    : companyTemplate ? { ...companyTemplate, briefSource: 'company' }
+      : { title: 'Бриф заказа', revision: 0, fields: [], retiredFields: [], briefSource: 'comment' }
+
 const defaultKeys = new Set([
   'occasion',
   'celebrantName',
@@ -90,9 +102,12 @@ export const getPartyApplicableBriefFields = (template, servicesIds) => {
     const applicable = new Set(template.applicableFieldIds)
     return fields.filter((field) => applicable.has(field.id))
   }
-  return fields.filter((field) =>
-    isPartyBriefFieldApplicable(field, servicesIds)
+  const applicable = fields.filter((field) =>
+    field.id !== PARTY_BRIEF_COMMENT_FIELD.id && isPartyBriefFieldApplicable(field, servicesIds)
   )
+  return !template?.briefSource || applicable.some((field) => field.type !== 'note')
+    ? applicable
+    : [...applicable, PARTY_BRIEF_COMMENT_FIELD]
 }
 
 export const getPartyBriefMissingFields = (brief, template, servicesIds) =>
@@ -116,6 +131,7 @@ export const getPartyArchivedBriefAnswers = (
   const retired = new Map(
     (template.retiredFields || []).map((field) => [field.id, field])
   )
+  retired.set(PARTY_BRIEF_COMMENT_FIELD.id, PARTY_BRIEF_COMMENT_FIELD)
   for (const field of PARTY_LEGACY_BRIEF_FIELDS)
     if (
       !activeIds.has(field.id) &&

@@ -24,6 +24,7 @@ import {
 import {
   canPartyAccess,
   buildPartyOrderAccessFilter,
+  isPartyRestrictedManagementContext,
 } from '@helpers/partyRolePermissions'
 
 const getInitialWizardStep = async ({ context, order, can, services, locations }) => {
@@ -50,6 +51,7 @@ export async function GET(req) {
     return partyError(403, 'partycrm_forbidden', 'Нет доступа к заказам')
   const can = (resource, action = 'read') =>
     canPartyAccess(context, { resource, action })
+  const canManageDirectories = ['owner', 'admin'].includes(context.role) && !isPartyRestrictedManagementContext(context)
   const requestedOrderId =
     req.nextUrl?.searchParams?.get('orderId') ||
     (req.url ? new URL(req.url).searchParams.get('orderId') : '')
@@ -243,6 +245,10 @@ export async function GET(req) {
           settings: {
             timeZone: context.company.settings?.timeZone,
             noOwnPremises: context.company.settings?.noOwnPremises === true,
+            ...(canManageDirectories ? {
+              leadSources: context.company.settings?.leadSources || [],
+              towns: context.company.settings?.towns || [],
+            } : {}),
             modules: { offsite: { enabled: isPartyCompanyModuleEnabled(context.company, 'offsite') } },
             ...(can('orders.eventDate') ? { workingSchedule: context.company.settings?.workingSchedule || null } : {}),
           },

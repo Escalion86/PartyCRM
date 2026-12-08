@@ -45,6 +45,11 @@ const normalizePartyPoolAddress = (address) => ({
   comment: normalizeAddressPoolString(address?.comment),
 })
 
+const normalizePartyClientAddress = (address) => {
+  const { street, house, room, comment } = normalizePartyPoolAddress(address)
+  return { street, house, room, comment }
+}
+
 const normalizeTownList = (towns = []) =>
   Array.from(
     new Set(
@@ -58,5 +63,6 @@ export {
   getAddressPoolSignature,
   normalizeAddressPoolString,
   normalizePartyPoolAddress,
+  normalizePartyClientAddress,
   normalizeTownList,
 }

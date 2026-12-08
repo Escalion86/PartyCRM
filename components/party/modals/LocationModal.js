@@ -14,6 +14,7 @@ import useUnsavedChanges from '@helpers/useUnsavedChanges'
 import FieldHelp from '@components/FieldHelp'
 import PartyWorkingScheduleEditor from '@components/party/locations/PartyWorkingScheduleEditor'
 import PartyServiceConfigurationEditor from '@components/party/services/PartyServiceConfigurationEditor'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 
 export default function LocationModal({
   open,
@@ -30,6 +31,7 @@ export default function LocationModal({
 }) {
   const hasUnsavedChanges = useUnsavedChanges(locationDraft, open)
   const [rentalDialogOpen, setRentalDialogOpen] = useState(false)
+  const [submitError, setSubmitError] = useState('')
   const venueFieldsId = useId()
   const handleChange = (field) => (value) => {
     if (field.includes('.')) {
@@ -62,38 +64,59 @@ export default function LocationModal({
           : undefined,
         body: JSON.stringify({ towns: nextTowns }),
       })
-      onCompanySettingsChange?.(response.data ?? {})
+      onCompanySettingsChange?.(response.data?.settings ?? response.data ?? {})
     } catch {
       // ignore
     }
   }
 
+  const submit = async () => {
+    setSubmitError('')
+    if (!locationDraft.title?.trim()) {
+      setSubmitError('Укажите название помещения.')
+      return
+    }
+    try {
+      await onSubmit()
+    } catch (error) {
+      setSubmitError(error.message || 'Не удалось сохранить помещение.')
+    }
+  }
+
   const footerContent = ({ requestClose }) => (
-    <div className="flex gap-2">
-      {isEdit && (
+    <div className="grid gap-2">
+      {submitError && <p role="alert" className="text-sm text-red-800">{submitError}</p>}
+      <div className="flex gap-2">
         <button
           type="button"
           className="cursor-pointer rounded border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
           onClick={requestClose}
+          disabled={saving}
         >
           Отмена
         </button>
-      )}
-      <button
-        type="button"
-        className="cursor-pointer rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
-        onClick={onSubmit}
-        disabled={saving}
-      >
-        {saving ? 'Сохранение...' : isEdit ? 'Сохранить' : 'Добавить точку'}
-      </button>
+        <button
+          type="button"
+          className={`${partyTheme.buttonPrimary} min-h-11 rounded px-4 py-2 text-sm font-semibold`}
+          onClick={submit}
+          disabled={saving}
+        >
+          {saving ? 'Сохранение…' : isEdit ? 'Сохранить' : 'Добавить помещение'}
+        </button>
+      </div>
     </div>
   )
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (!saving) {
+          setSubmitError('')
+          onClose()
+        }
+      }}
+      disableBackdropClick={saving}
       hasUnsavedChanges={hasUnsavedChanges}
       inactive={rentalDialogOpen}
       title={title}

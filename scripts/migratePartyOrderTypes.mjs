@@ -1,11 +1,9 @@
 import { pathToFileURL } from 'node:url'
 import mongoose from 'mongoose'
-
-const normalized = (value) =>
-  String(value || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLocaleLowerCase('ru')
+import {
+  normalizePartyOrderTypeTitle,
+  reconcileLegacyPartyOrderTypes,
+} from '../server/partyOrderTypesMigration.js'
 
 // Only configured dictionary entries are eligible. Existing commercial fields stay intact.
 export async function migratePartyOrderTypes({
@@ -15,8 +13,12 @@ export async function migratePartyOrderTypes({
   onProgress = console.log,
 }) {
   const companies = db.collection('companies')
-  const types = db.collection('orderTypes')
   const orders = db.collection('orders')
+  if (apply)
+    await db.collection('orderTypes').createIndex(
+      { tenantId: 1, normalizedTitle: 1 },
+      { unique: true }
+    )
   const filter = companyId
     ? { _id: new mongoose.Types.ObjectId(companyId) }
     : {}
@@ -25,56 +27,13 @@ export async function migratePartyOrderTypes({
     scanned = 0
   for await (const company of companies.find(filter).project({ settings: 1 })) {
     scanned++
-    const dictionary = new Map(
-      (company.settings?.orderTypes || [])
-        .map((entry) => {
-          const title = String(entry?.title || entry || '').trim()
-          return [normalized(title), title]
-        })
-        .filter(([key]) => key)
-    )
-    const existing = await types.find({ tenantId: company._id }).toArray()
-    const byName = new Map()
-    for (const entry of existing) {
-      const key = entry.normalizedTitle || normalized(entry.title)
-      if (byName.has(key))
-        throw Error(
-          'Неоднозначные типы заказа: исправьте дубли перед миграцией'
-        )
-      byName.set(key, entry)
-    }
-    for (const [key, title] of company.settings?.orderTypesMigrated
-      ? []
-      : dictionary) {
-      if (byName.has(key)) continue
-      const entry = {
-        _id: new mongoose.Types.ObjectId(),
-        tenantId: company._id,
-        normalizedTitle: key,
-        title,
-        active: true,
-        revision: 0,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      }
-      created++
-      if (apply) {
-        await types.updateOne(
-          { tenantId: company._id, normalizedTitle: key },
-          { $setOnInsert: entry },
-          { upsert: true }
-        )
-        byName.set(
-          key,
-          await types.findOne({ tenantId: company._id, normalizedTitle: key })
-        )
-      } else byName.set(key, entry)
-    }
-    // Include renamed types, but only an exact normalized name can establish a link.
+    const result = await reconcileLegacyPartyOrderTypes({ db, company, apply })
+    created += result.created
+    // Only an exact normalized name can establish a new link.
     for await (const order of orders
       .find({ tenantId: company._id, orderTypeId: null })
       .project({ title: 1 })) {
-      const match = byName.get(normalized(order.title))
+      const match = result.byName.get(normalizePartyOrderTypeTitle(order.title))
       if (!match) continue
       linked++
       if (apply)
@@ -83,11 +42,6 @@ export async function migratePartyOrderTypes({
           { $set: { orderTypeId: match._id, orderTypeSnapshot: match.title } }
         )
     }
-    if (apply)
-      await companies.updateOne(
-        { _id: company._id },
-        { $set: { 'settings.orderTypesMigrated': true } }
-      )
   }
   const result = {
     mode: apply ? 'apply' : 'dry-run',

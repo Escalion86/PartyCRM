@@ -69,7 +69,6 @@ export const serializePartyMembershipCompany = (company, role, position = null) 
     number(settings.defaultOrderDurationMinutes) || 60
   for (const key of [
     'towns',
-    'orderTypes',
     'eventTypes',
     'serviceTypes',
     'preparationStatuses',
@@ -109,7 +108,7 @@ export const serializePartyRestrictedCompanySettings = (settings = {}) => {
     googleCalendar: { enabled: settings.googleCalendar?.enabled === true, connected: Boolean(settings.googleCalendar?.refreshToken || settings.googleCalendar?.accessToken) },
   }
   safe.modules = normalizePartyCompanyModules(settings.modules)
-  for (const key of ['towns', 'orderTypes', 'eventTypes', 'serviceTypes', 'preparationStatuses', 'leadSources', 'paymentMethods', 'expenseCategories']) safe[key] = Array.isArray(settings[key]) ? settings[key].filter((value) => typeof value === 'string') : []
+  for (const key of ['towns', 'eventTypes', 'serviceTypes', 'preparationStatuses', 'leadSources', 'paymentMethods', 'expenseCategories']) safe[key] = Array.isArray(settings[key]) ? settings[key].filter((value) => typeof value === 'string') : []
   return safe
 }
 

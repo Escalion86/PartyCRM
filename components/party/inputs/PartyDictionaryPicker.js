@@ -14,7 +14,6 @@ const PartyDictionaryPicker = ({
   allowCreate = true,
   disabled = false,
   placeholder = 'Выберите значение',
-  createPrompt = 'Новое значение',
   addTitle = 'Добавить значение',
 }) => {
   const normalizedItems = useMemo(() => {
@@ -28,11 +27,7 @@ const PartyDictionaryPicker = ({
 
   const handleCreateItem = () => {
     if (!allowCreate || disabled) return
-    const newValue = window.prompt(createPrompt)
-    const trimmedValue = newValue?.trim()
-    if (!trimmedValue) return
-    onCreateItem?.(trimmedValue)
-    onChange?.(trimmedValue)
+    onCreateItem?.()
   }
 
   return (

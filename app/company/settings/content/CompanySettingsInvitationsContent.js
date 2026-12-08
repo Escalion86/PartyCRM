@@ -9,11 +9,12 @@ import PartyInvitationContentEditor, {
   emptyInvitationContent,
 } from '@components/party/invitations/PartyInvitationContentEditor'
 import PartyInvitationPage from '@components/party/invitations/PartyInvitationPage'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 
 const input =
   'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm'
-const button =
-  'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 disabled:opacity-50'
+const buttonSize = 'min-h-11 rounded-lg px-3 py-2 text-sm font-semibold'
+const button = `${buttonSize} ${partyTheme.buttonSecondary}`
 const empty = () => ({ title: '', content: emptyInvitationContent() })
 export default function CompanySettingsInvitationsContent({ activeCompanyId }) {
   const [templates, setTemplates] = useState([])
@@ -147,7 +148,7 @@ export default function CompanySettingsInvitationsContent({ activeCompanyId }) {
       />
       <button
         type="button"
-        className={`${button} bg-sky-700 text-white`}
+        className={`${buttonSize} ${partyTheme.buttonPrimary}`}
         disabled={busy || !dirty || !draft.title.trim()}
         onClick={save}
       >

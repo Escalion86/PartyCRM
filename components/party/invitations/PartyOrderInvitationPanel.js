@@ -4,11 +4,12 @@ import { useEffect, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
 import { canPartyAccess } from '@helpers/partyRolePermissions'
 import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
+import partyTheme from '../PartyCompanyTheme.module.css'
 import PartyInvitationContentEditor from './PartyInvitationContentEditor'
 import PartyInvitationPage from './PartyInvitationPage'
 
-const button =
-  'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 disabled:opacity-50'
+const buttonSize = 'min-h-11 rounded-lg px-3 py-2 text-sm font-semibold'
+const button = `${buttonSize} ${partyTheme.buttonSecondary}`
 export default function PartyOrderInvitationPanel({
   companyId,
   order,
@@ -198,7 +199,7 @@ export default function PartyOrderInvitationPanel({
                     {!state.invitation.published ? (
                       <button
                         type="button"
-                        className={`${button} bg-sky-700 text-white`}
+                        className={`${buttonSize} ${partyTheme.buttonPrimary}`}
                         disabled={busy || disabled}
                         onClick={() => save('publish')}
                       >

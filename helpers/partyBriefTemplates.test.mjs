@@ -7,7 +7,9 @@ import {
   getPartyBriefMissingFields,
   getPartyDefaultBriefTemplate,
   hasPartyBriefAnswer,
+  PARTY_BRIEF_COMMENT_FIELD,
   resolvePartyBriefTemplate,
+  selectPartyOrderBriefTemplate,
 } from './partyBriefTemplates.js'
 import { normalizePartyOrderEventBrief } from '../server/partyOrderBrief.js'
 
@@ -30,6 +32,31 @@ test('required answers distinguish missing values from valid zero and no', () =>
     ),
     [{ id: 'text', label: 'Пожелания' }]
   )
+})
+
+test('the booking form selects configured templates and uses an optional comment for unmatched questions', () => {
+  const serviceId = '507f1f77bcf86cd799439011'
+  const companyTemplate = { fields: [{ id: 'notes', label: 'Детали' }] }
+  const typeTemplate = { fields: [{ id: 'costume', label: 'Костюм', serviceIds: [serviceId] }] }
+  const selected = selectPartyOrderBriefTemplate(typeTemplate, companyTemplate)
+  assert.equal(selected.briefSource, 'type')
+  assert.deepEqual(getPartyApplicableBriefFields(selected, [serviceId]), typeTemplate.fields)
+  assert.deepEqual(getPartyApplicableBriefFields(selected, []), [PARTY_BRIEF_COMMENT_FIELD])
+  assert.deepEqual(getPartyBriefMissingFields({}, selected, []), [])
+  const note = { id: 'managerNote', type: 'note', label: 'Подготовка' }
+  const notesOnly = selectPartyOrderBriefTemplate({ fields: [...typeTemplate.fields, note] }, companyTemplate)
+  assert.deepEqual(getPartyApplicableBriefFields(notesOnly, []), [note, PARTY_BRIEF_COMMENT_FIELD])
+
+  const shared = selectPartyOrderBriefTemplate(null, companyTemplate)
+  assert.equal(shared.briefSource, 'company')
+  assert.deepEqual(getPartyApplicableBriefFields(shared, []), companyTemplate.fields)
+
+  const fallback = selectPartyOrderBriefTemplate(null, null)
+  const brief = normalizePartyOrderEventBrief({ customAnswers: { [PARTY_BRIEF_COMMENT_FIELD.id]: 'Нужен большой стол' } })
+  assert.equal(fallback.briefSource, 'comment')
+  assert.deepEqual(getPartyApplicableBriefFields(fallback, []), [PARTY_BRIEF_COMMENT_FIELD])
+  assert.deepEqual(getPartyBriefMissingFields({}, fallback, []), [])
+  assert.equal(getPartyArchivedBriefAnswers(brief, shared)[0].value, 'Нужен большой стол')
 })
 
 test('the shorter form reads existing legacy answers and archives other filled details', () => {

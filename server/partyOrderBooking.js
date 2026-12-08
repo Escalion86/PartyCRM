@@ -17,13 +17,15 @@ import {
   partyMoneyKopecks,
 } from '../helpers/partyOrderBooking.js'
 import {
-  getPartyBriefTemplate,
+  getPartyBookingBriefTemplate,
   getPartyBriefTemplateForOrder,
 } from './partyBriefTemplates'
 import {
   getPartyBriefAnswer,
+  getPartyArchivedBriefAnswers,
   getPartyBriefMissingFields,
   hasPartyBriefAnswer,
+  PARTY_BRIEF_COMMENT_FIELD,
 } from '../helpers/partyBriefTemplates.js'
 import { isPartyWithinWorkingSchedule } from '../helpers/partyWorkingSchedule.js'
 import { calculatePartyServiceConfiguration } from '../helpers/partyServiceConfiguration.js'
@@ -346,7 +348,8 @@ export const validatePartyBookingBriefAnswers = async ({
   template,
   previous,
 }) => {
-  for (const field of template.fields || []) {
+  const fields = template.briefSource ? [...template.fields, PARTY_BRIEF_COMMENT_FIELD] : template.fields || []
+  for (const field of fields) {
     const value = getPartyBriefAnswer(order.eventBrief, field)
     if (!hasPartyBriefAnswer(value) || field.type === 'note') continue
     if (
@@ -487,27 +490,30 @@ export const preparePartyOrderBooking = async ({
       tenantId: context.tenantId,
       order: previous,
     })
-    const archived = [
+    const previousAnswers = [
+      ...(oldTemplate.fields || []).map((field) => ({ field, value: getPartyBriefAnswer(previous.eventBrief, field) })),
+      ...getPartyArchivedBriefAnswers(previous.eventBrief || {}, oldTemplate),
+    ]
+    const commentId = PARTY_BRIEF_COMMENT_FIELD.id
+    const previousComment = previous.eventBrief?.customAnswers?.[commentId]
+    const nextAnswers = body.eventBrief?.customAnswers || {}
+    const archived = []
+    const archivedKeys = new Set()
+    for (const answer of [
       ...(previous.eventBrief?.archivedAnswers || []),
       ...(body.eventBrief?.archivedAnswers || []),
-    ]
-    for (const field of [
-      ...(oldTemplate.fields || []),
-      ...(oldTemplate.retiredFields || []),
+      ...previousAnswers,
     ]) {
-      const value = getPartyBriefAnswer(previous.eventBrief, field)
-      if (
-        hasPartyBriefAnswer(value) &&
-        !archived.some(
-          (answer) =>
-            answer.field?.id === field.id &&
-            JSON.stringify(answer.value) === JSON.stringify(value)
-        )
-      )
-        archived.push({ field, value })
+      if (!answer?.field?.id || answer.field.id === commentId || !hasPartyBriefAnswer(answer.value)) continue
+      const key = JSON.stringify([answer.field.id, answer.value])
+      if (archivedKeys.has(key)) continue
+      archivedKeys.add(key)
+      archived.push(answer)
     }
     result.eventBrief = {
-      customAnswers: body.eventBrief?.customAnswers || {},
+      customAnswers: previousComment !== undefined && !Object.hasOwn(nextAnswers, commentId)
+        ? { ...nextAnswers, [commentId]: previousComment }
+        : nextAnswers,
       archivedAnswers: archived,
       templateSnapshot: null,
     }
@@ -678,7 +684,7 @@ export const preparePartyOrderBooking = async ({
       !previous ||
       result.orderTypeId !== previous.orderTypeId)
   ) {
-    const template = await getPartyBriefTemplate(
+    const template = await getPartyBookingBriefTemplate(
       context.tenantId,
       result.orderTypeId
     )

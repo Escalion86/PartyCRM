@@ -30,11 +30,11 @@ test('company client list wires delete action through PartyCRM API', async () =>
 test('party client modal shows similar client warning and can open found client', async () => {
   const modal = await source('components/party/modals/ClientModal.js')
   const workspace = await source('app/company/CompanyWorkspaceClient.js')
+  const wizardPicker = await source('components/party/orders/PartyOrderClientPicker.js')
 
-  assert.match(modal, /similarClients/)
+  assert.match(modal, /\/api\/party\/clients\/similar/)
   assert.match(modal, /Похожий клиент/)
   assert.match(modal, /onSimilarClientSelect/)
-  assert.match(workspace, /loadSimilarClients/)
-  assert.match(workspace, /\/api\/party\/clients\/similar/)
-  assert.match(workspace, /setSimilarClients/)
+  assert.match(workspace, /<ClientFormModal[\s\S]*onSimilarClientSelect/)
+  assert.match(wizardPicker, /<ClientFormModal[\s\S]*onSimilarClientSelect/)
 })

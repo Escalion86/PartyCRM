@@ -395,7 +395,6 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
   const [locations, setLocations] = useState([])
   const [archivedLocations, setArchivedLocations] = useState([])
   const [clients, setClients] = useState([])
-  const [similarClients, setSimilarClients] = useState([])
   const [staff, setStaff] = useState([])
   const [services, setServices] = useState([])
   const [hasOrderTypes, setHasOrderTypes] = useState(false)
@@ -1405,63 +1404,11 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
             (client) => String(client._id) !== String(sourceClient._id)
           )
         )
-        setSimilarClients([])
         window.alert('Карточки клиентов объединены')
       }
     },
     [activeCompanyId, editingClientId]
   )
-
-  const loadSimilarClients = useCallback(
-    async (draft) => {
-      if (!activeCompanyId || !canManage) {
-        setSimilarClients([])
-        return
-      }
-      const hasContact = [
-        draft?.phone,
-        draft?.whatsapp,
-        draft?.viber,
-        draft?.email,
-        draft?.telegram,
-        draft?.vk,
-        draft?.instagram,
-      ].some((value) => String(value || '').trim())
-      if (!hasContact) {
-        setSimilarClients([])
-        return
-      }
-
-      try {
-        const response = await apiJson(
-          '/api/party/clients/similar',
-          buildCompanyRequestOptions(activeCompanyId, {
-            method: 'POST',
-            body: JSON.stringify({
-              ...draft,
-              excludeClientId: editingClientId,
-            }),
-          })
-        )
-        setSimilarClients(response.data ?? [])
-      } catch {
-        setSimilarClients([])
-      }
-    },
-    [activeCompanyId, canManage, editingClientId]
-  )
-
-  useEffect(() => {
-    if (activeModal !== 'client' && activeModal !== 'client-edit') {
-      setSimilarClients([])
-      return
-    }
-    const timeoutId = window.setTimeout(() => {
-      loadSimilarClients(clientDraft)
-    }, 350)
-
-    return () => window.clearTimeout(timeoutId)
-  }, [activeModal, clientDraft, loadSimilarClients])
 
   // Staff actions
   const addStaff = useCallback(async () => {
@@ -2081,7 +2028,6 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
               onCreateClick={() => {
                 setClientDraft(EMPTY_PARTY_CLIENT)
                 setEditingClientId('')
-                setSimilarClients([])
                 setActiveModal('client')
               }}
               search={clientSearch}
@@ -2089,13 +2035,11 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
               onView={(client) => {
                 setClientDraft(client)
                 setEditingClientId(client._id)
-                setSimilarClients([])
                 setActiveModal('client-view')
               }}
               onEdit={(client) => {
                 setClientDraft(client)
                 setEditingClientId(client._id)
-                setSimilarClients([])
                 setActiveModal('client-edit')
               }}
             />
@@ -2614,7 +2558,6 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
           onEdit={(client) => {
             setClientDraft(client)
             setEditingClientId(client._id)
-            setSimilarClients([])
             setActiveModal('client-edit')
           }}
         />
@@ -2634,18 +2577,15 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
           onClose={() => {
             setActiveModal('')
             setEditingClientId('')
-            setSimilarClients([])
           }}
           onSubmit={activeModal === 'client-edit' ? editClient : addClient}
           activeCompanyId={activeCompanyId}
           companySettings={companySettings}
           onCompanySettingsChange={setCompanySettings}
           canManage={canManage}
-          similarClients={similarClients}
           onSimilarClientSelect={(client) => {
             setClientDraft(client)
             setEditingClientId(client._id)
-            setSimilarClients([])
             setActiveModal('client-edit')
           }}
           onMergeSimilarClient={mergeSimilarClient}

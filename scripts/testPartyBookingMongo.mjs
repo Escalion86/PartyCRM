@@ -38,6 +38,7 @@ import {
   isFinancialId,
 } from '../helpers/partyFinancialSettlements.js'
 import { migratePartyOrderTypes } from './migratePartyOrderTypes.mjs'
+import * as typeMigration from '../server/partyOrderTypesMigration.js'
 
 const root = new URL('../', import.meta.url)
 const compile = async (file, deps, result) => {
@@ -45,6 +46,7 @@ const compile = async (file, deps, result) => {
     .replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?\r?\n/gm, '')
     .replaceAll('export const ', 'const ')
     .replaceAll('export async function ', 'async function ')
+    .replace(/^export \{[^\n]+\}\r?\n/gm, '')
   return compileFunction(`${source}\nreturn ${result}`, Object.keys(deps), {
     filename: file,
   })(...Object.values(deps))
@@ -137,6 +139,7 @@ try {
     'partyLocationsSchema',
     'partyOrdersSchema',
     'partyServicesSchema',
+    'partyServiceGroupsSchema',
     'partyStaffSchema',
     'partyTransactionsSchema',
     'partyOrderTypesSchema',
@@ -155,7 +158,7 @@ try {
   const getters = await compile(
     'server/partyModels.js',
     { ...base, ...schemas },
-    '{getPartyCompanyModel,getPartyClientModel,getPartyLocationModel,getPartyOrderModel,getPartyServiceModel,getPartyStaffModel,getPartyTransactionModel,getPartyOrderTypeModel,getPartyPaymentExpectationModel,getPartyProposalModel}'
+    '{getPartyCompanyModel,getPartyClientModel,getPartyLocationModel,getPartyOrderModel,getPartyServiceModel,getPartyServiceGroupModel,getPartyStaffModel,getPartyTransactionModel,getPartyOrderTypeModel,getPartyPaymentExpectationModel,getPartyProposalModel}'
   )
   const models = Object.fromEntries(
     await Promise.all(
@@ -265,12 +268,12 @@ try {
       partyBriefTemplatesSchema: briefSchema,
       isValidObjectId: (value) => /^[a-f\d]{24}$/i.test(String(value)),
     },
-    '{getPartyBriefTemplateModel,getPartyBriefTemplate,getPartyBriefTemplateForOrder,publishPartyBriefTemplate,snapshotPartyBriefForClose}'
+    '{getPartyBriefTemplateModel,getConfiguredPartyBriefTemplate,getPartyBriefTemplate,getPartyBookingBriefTemplate,getPartyBriefTemplateForOrder,publishPartyBriefTemplate,snapshotPartyBriefForClose}'
   )
   const typeHelpers = await compile(
     'server/partyOrderTypes.js',
-    { ...modelGetters, ...booking },
-    '{ensurePartyOrderTypes,normalizePartyOrderTypeTitle,validatePartyServiceBookingSettings}'
+    { ...modelGetters, ...booking, ...typeMigration },
+    '{ensurePartyOrderTypes,getPartyOrderTypes,normalizePartyOrderTypeTitle,validatePartyServiceBookingSettings}'
   )
   const prepare = await compile(
     'server/partyOrderBooking.js',
@@ -727,10 +730,15 @@ try {
   await check(
     'custom service parameters round-trip through the catalog APIs and their order snapshot survives catalog edits',
     async () => {
+      const validatePartyServiceGroup = await compile('server/partyServiceGroups.js', {
+        ...modelGetters,
+        isValidObjectId: mongoose.isObjectIdOrHexString,
+      }, 'validatePartyServiceGroup')
       const routeDeps = {
         ...modelGetters,
         ...serviceConfiguration,
         ...typeHelpers,
+        validatePartyServiceGroup,
         getPartyRequestContext: async ({ req, managementOnly }) => {
           assert.equal(managementOnly, true)
           return { context: { ...context, tenantId: String(req.tenantId || tenantId) } }
@@ -759,10 +767,19 @@ try {
           { id: 'gift', title: 'Подарок', priceDelta: 250, durationDelta: 10 },
         ] },
       ] }
-      const created = await POST({ body: { title: 'Игра с произвольным расчётом', price: 900, duration: 30, configuration } })
+      const ServiceGroups = await modelGetters.getPartyServiceGroupModel()
+      const [group, foreignGroup] = await ServiceGroups.create([
+        { tenantId, title: 'Своя группа' },
+        { tenantId: foreignTenantId, title: 'Чужая группа' },
+      ])
+      const serviceDraft = { title: 'Игра с произвольным расчётом', price: 900, duration: 30, configuration }
+      assert.equal((await POST({ body: { ...serviceDraft, groupId: String(foreignGroup._id) } })).status, 400)
+      const created = await POST({ body: { ...serviceDraft, groupId: String(group._id) } })
       assert.equal(created.status, 201)
       const id = String(created.body.data._id)
+      assert.equal(String(created.body.data.groupId), String(group._id))
       const serviceParams = { params: Promise.resolve({ id }) }
+      assert.equal((await PUT({ body: { groupId: String(foreignGroup._id) } }, serviceParams)).status, 400)
       const persisted = serviceConfiguration.normalizePartyServiceConfiguration(configuration)
       assert.deepEqual((await Services.findById(id).lean()).configuration, persisted)
       const listed = await GET({ nextUrl: new URL('https://party.test/api/party/services') })
@@ -1507,6 +1524,127 @@ try {
       )
     }
   )
+  await check('late legacy types reconcile per company while preserving archived IDs and snapshots', async () => {
+    const companyId = new Types.ObjectId()
+    const archivedId = new Types.ObjectId()
+    const templateId = new Types.ObjectId()
+    const alias = 'Старое название праздника'
+    const late = 'Семейный праздник'
+    const owner = await Companies.create({
+      _id: companyId,
+      title: 'Проверка старого переноса',
+      settings: { orderTypesMigrated: true, orderTypes: [alias, late, ' семейный   праздник '] },
+    })
+    await OrderTypes.create({
+      _id: archivedId,
+      tenantId: companyId,
+      active: false,
+      title: 'Новое название праздника',
+      normalizedTitle: 'новое название праздника',
+      invitationTemplateId: templateId,
+    })
+    const foreign = await OrderTypes.create({
+      tenantId: foreignTenantId,
+      title: late,
+      normalizedTitle: typeMigration.normalizePartyOrderTypeTitle(late),
+    })
+    const historic = await newOrder({
+      tenantId: companyId,
+      title: alias,
+      orderTypeId: archivedId,
+      orderTypeSnapshot: alias,
+    })
+    await Promise.all([
+      typeHelpers.ensurePartyOrderTypes(owner.toObject()),
+      typeHelpers.ensurePartyOrderTypes(owner.toObject()),
+    ])
+    const run = await migratePartyOrderTypes({
+      db: connection.db, companyId: String(companyId), apply: true, onProgress() {},
+    })
+    assert.equal(run.typesToCreate, 0)
+    assert.equal(await OrderTypes.countDocuments({ tenantId: companyId }), 2)
+    assert.equal(await OrderTypes.countDocuments({ tenantId: companyId, title: alias }), 0)
+    const restoredArchive = await OrderTypes.findOne({ tenantId: companyId, _id: archivedId }).lean()
+    assert.equal(restoredArchive.active, false)
+    assert.equal(String(restoredArchive.invitationTemplateId), String(templateId))
+    assert.equal(String((await Orders.findById(historic._id)).orderTypeId), String(archivedId))
+    assert.equal((await OrderTypes.findById(foreign._id)).title, late)
+  })
+  await check('full order type editor saves atomically and validates references, permissions and revisions', async () => {
+    const respond = (body, { status = 200 } = {}) => ({ status, body })
+    const routes = await compile('app/api/party/order-types/route.js', {
+      ...modelGetters,
+      ...permissions,
+      ...briefService,
+      ...typeHelpers,
+      ...invitations,
+      NextResponse: { json: respond },
+      getPartyRequestContext: async (req) => ({ context: req.req.context }),
+      parseJsonBody: async (req) => req.body,
+      partyError: (status, code, message) => respond({ error: { code, message } }, { status }),
+      isValidObjectId: (id) => /^[a-f\d]{24}$/i.test(String(id)),
+    }, '{GET,POST,PATCH}')
+    const request = (body, query = '', requestContext = context) => ({
+      context: requestContext,
+      body,
+      nextUrl: new URL(`https://test.invalid/api/party/order-types${query}`),
+    })
+    const draft = { title: 'Проверка редактора типов' }
+    const foreignService = await Services.create({ tenantId: foreignTenantId, title: 'Чужая услуга' })
+    const invitationTemplates = await invitations.getPartyInvitationTemplateModel()
+    const ownTemplate = await invitationTemplates.create({ tenantId, title: 'Свой шаблон', content: { title: 'Приглашение' } })
+    const foreignTemplate = await invitationTemplates.create({ tenantId: foreignTenantId, title: 'Чужой шаблон', content: { title: 'Приглашение' } })
+    const field = {
+      id: 'preferences',
+      label: 'Пожелания',
+      type: 'text',
+      required: false,
+      serviceIds: [String(service._id)],
+    }
+    const briefDraft = { title: 'Бриф типа', expectedRevision: 0, fields: [field] }
+    assert.equal((await routes.GET(request({}, '?editor=true'))).body.data.brief, null)
+    assert.equal(await OrderTypes.countDocuments({ tenantId, title: draft.title }), 0)
+    assert.equal((await routes.POST(request({ ...draft, invitationTemplateId: String(foreignTemplate._id) }))).status, 400)
+    const foreignServiceResponse = await routes.POST(request({
+      ...draft, brief: { ...briefDraft, fields: [{ ...field, serviceIds: [String(foreignService._id)] }] },
+    }))
+    assert.equal(foreignServiceResponse.status, 400)
+    assert.equal(foreignServiceResponse.body.error.code, 'partycrm_invalid_brief_services')
+    assert.equal(await OrderTypes.countDocuments({ tenantId, title: draft.title }), 0)
+    const restricted = {
+      ...context,
+      role: 'admin',
+      staff: { ...context.staff, role: 'admin' },
+      position: {
+        tenantId,
+        permissions: { ...permissions.getPartyDefaultRolePermissions('admin'), 'brief.manage': 'read' },
+      },
+    }
+    assert.equal((await routes.POST(request({ ...draft, brief: briefDraft }, '', restricted))).status, 403)
+    const created = await routes.POST(request({
+      ...draft,
+      brief: briefDraft,
+      invitationTemplateId: String(ownTemplate._id),
+    }))
+    assert.equal(created.status, 201)
+    const id = String(created.body.data._id)
+    assert.equal(String(created.body.data.invitationTemplateId), String(ownTemplate._id))
+    const currentBrief = (await routes.GET(request({}, `?editor=true&id=${id}`))).body.data.brief
+    assert.equal(currentBrief.revision, 1)
+    assert.deepEqual(currentBrief.fields[0].serviceIds.map(String), [String(service._id)])
+    const conflict = await routes.PATCH(request({
+      id, expectedRevision: 0, title: 'Изменение не сохранится', brief: briefDraft,
+    }))
+    assert.equal(conflict.status, 409)
+    assert.equal((await OrderTypes.findById(id)).title, draft.title)
+    const archived = await routes.PATCH(request({ id, expectedRevision: 0, active: false }))
+    assert.equal(archived.status, 200)
+    assert.equal((await routes.GET(request({}))).body.data.some((item) => String(item._id) === id), false)
+    assert.equal((await routes.GET(request({}, '?all=true'))).body.data.some((item) => String(item._id) === id), true)
+    const restored = await routes.PATCH(request({ id, expectedRevision: 1, active: true }))
+    assert.equal(restored.status, 200)
+    assert.equal((await routes.GET(request({}))).body.data.some((item) => String(item._id) === id), true)
+  })
   await check(
     'entry and venue reconfiguration honor rental continuing after program end',
     async () => {
@@ -1569,6 +1707,45 @@ try {
       assert.deepEqual(await count(), before)
     } finally {
       await Locations.updateOne({ _id: location._id, tenantId }, { $set: { workingSchedule: null } })
+    }
+  })
+  await check('booking without a configured form saves an optional comment and retains it in a closed snapshot', async () => {
+    const emptyBriefTenant = new Types.ObjectId()
+    const emptyBriefCompany = await Companies.create({ _id: emptyBriefTenant, title: 'Проверка комментария брифа', settings: { workingSchedule: schedule } })
+    const emptyBriefContext = {
+      ...context,
+      tenantId: String(emptyBriefTenant),
+      company: emptyBriefCompany.toObject(),
+      staff: { ...context.staff, tenantId: String(emptyBriefTenant) },
+    }
+    const emptyBriefType = await OrderTypes.create({ tenantId: emptyBriefTenant, title: 'Тип без настроенного брифа', normalizedTitle: 'тип без настроенного брифа' })
+    const emptyBriefClient = await Clients.create({ tenantId: emptyBriefTenant, firstName: 'Клиент' })
+    const offsiteService = await Services.create({ tenantId: emptyBriefTenant, title: 'Программа для выезда', duration: 30 })
+    const comment = 'Оставить время для фотографий'
+    for (const eventBrief of [{}, { customAnswers: { [brief.PARTY_BRIEF_COMMENT_FIELD.id]: comment } }]) {
+      const body = {
+        bookingVersion: 1,
+        completeBooking: true,
+        orderTypeId: String(emptyBriefType._id),
+        serviceSelections: [{ serviceId: String(offsiteService._id), quantity: 1 }],
+        eventBrief,
+      }
+      const payload = {
+        ...emptyPayload,
+        clientId: emptyBriefClient._id,
+        placeType: 'client_address',
+        locationId: null,
+        customAddress: 'Тестовая улица, 12',
+        eventDate: at('10:00', '2027-12-10'),
+        eventBrief,
+      }
+      const prepared = await prepare({ context: emptyBriefContext, body, payload })
+      const saved = await Orders.create({ tenantId: emptyBriefTenant, ...prepared })
+      const reopened = await Orders.findOne({ tenantId: emptyBriefTenant, _id: saved._id }).lean()
+      assert.equal(reopened.customAddress, payload.customAddress)
+      const snapshot = await briefService.snapshotPartyBriefForClose({ tenantId: emptyBriefTenant, order: reopened })
+      assert.deepEqual(snapshot.templateSnapshot.applicableFieldIds, [brief.PARTY_BRIEF_COMMENT_FIELD.id])
+      assert.equal(brief.getPartyBriefAnswer(snapshot, brief.PARTY_BRIEF_COMMENT_FIELD), eventBrief.customAnswers?.[brief.PARTY_BRIEF_COMMENT_FIELD.id])
     }
   })
   await check('masked brief contacts preserve hidden snapshots and reject another tenant', async () => {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { canPartyAccess } from '@helpers/partyRolePermissions'
 import { isPartyTicketingEnabled } from '@helpers/partyTicketing'
@@ -8,6 +8,8 @@ import { faMagnifyingGlass } from '@fortawesome/free-solid-svg-icons/faMagnifyin
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { apiJson } from '@helpers/apiClient'
 import { normalizeCompanyDictionary } from '@helpers/companySettings'
+import { formatAddressPoolShort } from '@helpers/addressPool'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 import getPersonFullName from '@helpers/getPersonFullName'
 import {
   formatPartyClientFullName,
@@ -40,6 +42,7 @@ const similarReasonLabels = {
   viber: 'Viber',
   email: 'email',
   telegram: 'Telegram',
+  max: 'MAX',
   vk: 'VK',
   instagram: 'Instagram',
 }
@@ -98,6 +101,7 @@ export function ClientViewModal({
   const significantDates = Array.isArray(client?.significantDates)
     ? client.significantDates
     : []
+  const address = formatAddressPoolShort({ ...client?.address, town: client?.town })
   const hasLegalRequisites = Boolean(
     client?.legalName ||
     client?.legalAddress ||
@@ -129,7 +133,7 @@ export function ClientViewModal({
           {canManage ? (
             <button
               type="button"
-              className="cursor-pointer rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700"
+              className={`${partyTheme.buttonPrimary} min-h-11 rounded px-4 py-2 text-sm font-semibold`}
               onClick={() => onEdit?.(client)}
             >
               Редактировать
@@ -194,6 +198,7 @@ export function ClientViewModal({
             <ClientViewLine label="Telegram">
               {client?.telegram ? `@${client.telegram}` : ''}
             </ClientViewLine>
+            <ClientViewLine label="MAX">{client?.max}</ClientViewLine>
             <ClientViewLine label="Instagram">
               {client?.instagram ? `@${client.instagram}` : ''}
             </ClientViewLine>
@@ -207,6 +212,12 @@ export function ClientViewModal({
             </ClientViewLine>
           </div>
         </ClientViewSection>
+
+        {address ? (
+          <ClientViewSection title="Адрес">
+            <p className="text-sm text-slate-700">{address}</p>
+          </ClientViewSection>
+        ) : null}
 
         {client?.comment ? (
           <ClientViewSection title="Комментарий">
@@ -295,7 +306,7 @@ export function ClientSelectModal({
       </button>
       <button
         type="button"
-        className="cursor-pointer rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+        className={`${partyTheme.buttonPrimary} min-h-11 rounded px-4 py-2 text-sm font-semibold`}
         onClick={() => {
           onAddNew()
         }}
@@ -370,17 +381,22 @@ export function ClientFormModal({
   companySettings,
   onCompanySettingsChange,
   canManage = false,
-  similarClients = [],
   onSimilarClientSelect,
   onMergeSimilarClient,
+  initialFullName,
+  onDraftChange,
+  onDraftDirtyChange,
+  saveLabel = 'Сохранить',
 }) {
-  const [nameEdit, setNameEdit] = useState(null)
   const nameKey = JSON.stringify([
     clientDraft._id,
     clientDraft.firstName,
     clientDraft.secondName,
     clientDraft.thirdName,
   ])
+  const [nameEdit, setNameEdit] = useState(() => typeof initialFullName === 'string' ? { key: nameKey, value: initialFullName } : null)
+  const [foundSimilarClients, setFoundSimilarClients] = useState(null)
+  const [submitError, setSubmitError] = useState('')
   const currentNameEdit = open && nameEdit?.key === nameKey ? nameEdit : null
   if (nameEdit && !currentNameEdit) setNameEdit(null)
   const fullName = currentNameEdit?.value ?? formatPartyClientFullName(clientDraft)
@@ -388,8 +404,47 @@ export function ClientFormModal({
   const nameError = nameParts ? getPartyClientNameError(nameParts) : ''
   const hasUnsavedChanges = useUnsavedChanges(
     nameParts ? { ...clientDraft, ...nameParts } : clientDraft,
-    open
+    open,
+    clientDraft._id
   )
+  useEffect(() => {
+    onDraftChange?.({ open, draft: clientDraft, fullName })
+  }, [open, clientDraft, fullName, onDraftChange])
+  useEffect(() => {
+    onDraftDirtyChange?.(hasUnsavedChanges)
+    return () => onDraftDirtyChange?.(false)
+  }, [hasUnsavedChanges, onDraftDirtyChange])
+
+  const duplicateInput = JSON.stringify({
+    phone: clientDraft.phone, whatsapp: clientDraft.whatsapp, viber: clientDraft.viber,
+    email: clientDraft.email, telegram: clientDraft.telegram, max: clientDraft.max,
+    vk: clientDraft.vk, instagram: clientDraft.instagram, excludeClientId: clientDraft._id,
+  })
+  const lookupDuplicates = Boolean(onSimilarClientSelect)
+  useEffect(() => {
+    if (!open || !lookupDuplicates || !canManage || !activeCompanyId) return
+    const { excludeClientId, ...contacts } = JSON.parse(duplicateInput)
+    if (!Object.values(contacts).some((value) => String(value ?? '').trim())) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await apiJson('/api/party/clients/similar', {
+          method: 'POST',
+          headers: { 'x-partycrm-company-id': activeCompanyId },
+          body: JSON.stringify({ ...contacts, excludeClientId }),
+          signal: controller.signal,
+        })
+        if (!controller.signal.aborted) setFoundSimilarClients({ input: duplicateInput, clients: data })
+      } catch {
+        if (!controller.signal.aborted) setFoundSimilarClients(null)
+      }
+    }, 350)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, lookupDuplicates, canManage, activeCompanyId, duplicateInput])
+  const suggestions = foundSimilarClients?.input === duplicateInput ? foundSimilarClients.clients : []
   const preferredChannelOptions = [
     { value: '', label: 'Не выбран' },
     { value: 'phone', label: 'Телефон' },
@@ -504,6 +559,7 @@ export function ClientFormModal({
       isLegalEntity: Boolean(isLegalEntity),
       significantDates: normalizeSignificantDates(clientDraft.significantDates),
     }
+    if (clientDraft._id && !clientDraft.firstName && !normalized.firstName) delete normalized.firstName
 
     if (!normalized.isLegalEntity) {
       return {
@@ -523,35 +579,51 @@ export function ClientFormModal({
     return normalized
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!nameError) onSubmit(getNormalizedDraft())
+    if (saving || nameError) return
+    setSubmitError('')
+    try {
+      await onSubmit(getNormalizedDraft())
+    } catch (error) {
+      setSubmitError(error.message || 'Не удалось сохранить клиента.')
+    }
   }
 
   const footerContent = ({ requestClose }) => (
-    <div className="flex gap-2">
-      <button
-        type="button"
-        className="cursor-pointer rounded border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
-        onClick={requestClose}
-      >
-        Отмена
-      </button>
-      <button
-        type="button"
-        className="cursor-pointer rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
-        disabled={saving}
-        onClick={handleSubmit}
-      >
-        {saving ? 'Сохранение...' : 'Сохранить'}
-      </button>
+    <div className="grid gap-2">
+      {submitError && <p role="alert" className="text-sm text-red-800">{submitError}</p>}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className="cursor-pointer rounded border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50"
+          onClick={requestClose}
+          disabled={saving}
+        >
+          Отмена
+        </button>
+        <button
+          type="button"
+          className={`${partyTheme.buttonPrimary} min-h-11 rounded px-4 py-2 text-sm font-semibold`}
+          disabled={saving}
+          onClick={handleSubmit}
+        >
+          {saving ? 'Сохранение…' : saveLabel}
+        </button>
+      </div>
     </div>
   )
 
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (!saving) {
+          setSubmitError('')
+          onClose()
+        }
+      }}
+      disableBackdropClick={saving}
       hasUnsavedChanges={hasUnsavedChanges}
       title={title}
       tone="party"
@@ -564,11 +636,11 @@ export function ClientFormModal({
           onSubmit={handleSubmit}
           className="flex flex-col gap-2.5"
         >
-          {similarClients.length > 0 && (
+          {suggestions.length > 0 && (
             <div className="grid gap-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
               <p className="font-semibold">Похожий клиент уже есть</p>
               <div className="grid gap-2">
-                {similarClients.map((item) => {
+                {suggestions.map((item) => {
                   const similarClient = item.client || item
                   const reasons = (item.reasons || [])
                     .map((reason) => similarReasonLabels[reason] || reason)
@@ -580,6 +652,7 @@ export function ClientFormModal({
                     >
                       <button
                         type="button"
+                        disabled={saving}
                         className="block w-full cursor-pointer text-left font-semibold transition hover:text-amber-700"
                         onClick={() =>
                           onSimilarClientSelect &&
@@ -694,6 +767,17 @@ export function ClientFormModal({
             createPrompt="Новый источник заявки"
             addTitle="Добавить источник заявки"
           />
+          <div className="space-y-2">
+            <PartyAddressBlock
+              value={{ ...clientDraft.address, town: clientDraft.town }}
+              onChange={(field, value) => {
+                if (field === 'town') handleChange('town')(value)
+                else setClientDraft((previous) => ({ ...previous, address: { ...previous.address, [field]: value } }))
+              }}
+              labels={{ room: 'Квартира или офис', comment: 'Комментарий к адресу' }}
+              noMargin
+            />
+          </div>
           <CheckBox
             checked={Boolean(isLegalEntity)}
             onClick={() =>
@@ -709,7 +793,7 @@ export function ClientFormModal({
             tone="party"
           />
           {isLegalEntity && (
-            <div className="relative mt-2 rounded border border-sky-200 p-3 pt-4">
+            <div className="relative mt-2 rounded border border-slate-200 p-3 pt-4">
               <div className="absolute -top-2 left-3 bg-white px-1 text-xs font-semibold tracking-wide text-slate-500 uppercase">
                 Реквизиты
               </div>
@@ -797,7 +881,7 @@ export function ClientFormModal({
             {...compactFieldProps}
             rows={3}
           />
-          <div className="grid gap-3 rounded border border-sky-100 bg-sky-50/50 p-3">
+          <div className="grid gap-3 rounded border border-slate-200 p-3">
             <div className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
               Значимые даты
             </div>

@@ -19,6 +19,10 @@ import {
 
 const control =
   'min-h-11 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 disabled:cursor-not-allowed disabled:opacity-50'
+const toggle =
+  'min-h-11 cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600'
+const activeToggle = `${toggle} border-sky-500 bg-sky-50 text-sky-900 hover:bg-sky-100`
+const inactiveToggle = `${toggle} border-slate-300 bg-white text-slate-700 hover:bg-sky-50`
 const kindNames = {
   order: 'Заказ',
   ticket_session: 'Билетный сеанс',
@@ -596,7 +600,7 @@ export default function PartyResourceCalendar({
               <button
                 key={view}
                 type="button"
-                className={`${control} ${controls.view === view ? 'border-sky-500 bg-sky-50 font-semibold text-sky-900' : ''}`}
+                className={controls.view === view ? activeToggle : inactiveToggle}
                 aria-pressed={controls.view === view}
                 onClick={() => change({ view })}
               >
@@ -613,7 +617,7 @@ export default function PartyResourceCalendar({
               <button
                 key={presentation}
                 type="button"
-                className={`${control} ${controls.presentation === presentation ? 'border-sky-500 bg-sky-50 font-semibold text-sky-900' : ''}`}
+                className={controls.presentation === presentation ? activeToggle : inactiveToggle}
                 aria-pressed={controls.presentation === presentation}
                 onClick={() => change({ presentation })}
               >

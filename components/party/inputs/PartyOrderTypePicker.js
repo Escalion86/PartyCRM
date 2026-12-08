@@ -18,7 +18,6 @@ const PartyOrderTypePicker = ({
       allowCreate={allowCreate}
       disabled={disabled}
       placeholder="Выберите тип"
-      createPrompt="Новый тип заказа"
       addTitle="Добавить тип заказа"
     />
   )

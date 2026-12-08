@@ -1,7 +1,9 @@
 'use client'
-import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import Modal from '@components/Modal'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
+import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
 import { apiJson } from '@helpers/apiClient'
 import { isPartyTicketingEnabled } from '@helpers/partyTicketing'
 import {
@@ -12,8 +14,14 @@ import {
 
 const control =
   'mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 disabled:bg-slate-50'
-const button =
-  'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-medium text-sky-800 disabled:cursor-not-allowed disabled:opacity-50'
+const buttonSize = 'min-h-11 rounded-lg px-3 py-2 text-sm font-semibold'
+const button = `${buttonSize} ${partyTheme.buttonSecondary}`
+const primaryButton = `${buttonSize} ${partyTheme.buttonPrimary}`
+const tabs = [
+  ['main', 'Основное'],
+  ['scope', 'Доступные заказы'],
+  ['permissions', 'Права'],
+]
 const statusOptions = [
   ['draft', 'Заявка'],
   ['active', 'Подтверждён'],
@@ -71,9 +79,10 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
   const [expandedGroups, setExpandedGroups] = useState([])
-  const [scopeExpanded, setScopeExpanded] = useState(false)
+  const [tab, setTab] = useState('main')
+  const [copyMode, setCopyMode] = useState(false)
+  const tabId = useId()
   const companyRef = useRef(activeCompanyId)
-  const previousRoleRef = useRef(null)
   companyRef.current = activeCompanyId
   const headers = { 'x-partycrm-company-id': activeCompanyId }
   const dirty = Boolean(
@@ -106,10 +115,6 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
       if (roleResult.status === 'fulfilled') {
         setRoles(roleResult.value.data || [])
         setCanManage(roleResult.value.canManage === true)
-        const initial = clone(roleResult.value.data?.[0] || newRole())
-        setDraft(initial)
-        setOriginal(clone(initial))
-        previousRoleRef.current = initial._id ? clone(initial) : null
       } else
         setError(roleResult.reason?.message || 'Не удалось загрузить должности')
       if (locationResult.status === 'fulfilled')
@@ -135,7 +140,8 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
     pending: busy && Boolean(draft),
   })
 
-  const locked = !canManage || draft?.systemKey === 'owner' || busy
+  const readOnly = !canManage || draft?.systemKey === 'owner'
+  const locked = readOnly || busy
   const set = (key, value) => {
     setDraft((previous) => ({ ...previous, [key]: value }))
     setNotice('')
@@ -155,19 +161,20 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
         ? scope[key].filter((item) => String(item) !== value)
         : [...(scope[key] || []), value]
     )
-  const selectRole = (role) => {
-    if (
-      dirty &&
-      !window.confirm(
-        'Есть несохранённые изменения должности. Переключиться без сохранения?'
-      )
-    )
-      return
-    if (role._id) previousRoleRef.current = clone(role)
-    else if (original?._id) previousRoleRef.current = clone(original)
+  const openEditor = (role, copy = false) => {
     setDraft(clone(role))
     setOriginal(clone(role))
+    setCopyMode(copy)
+    setTab('main')
+    setSearch('')
+    setExpandedGroups([])
     setNotice('')
+    setError('')
+  }
+  const closeEditor = () => {
+    if (busy) return
+    setDraft(null)
+    setOriginal(null)
     setError('')
   }
   const setGroup = (group, level) => {
@@ -214,21 +221,6 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
         ),
     }))
     .filter((group) => group.rows.length)
-  const changedPermissions = PARTY_ROLE_PERMISSIONS.filter(
-    (row) => levelOf(row, draft) !== levelOf(row, original)
-  ).length
-  const scopeSummary = [
-    scope.assignedOnly ? 'Свои назначения' : 'Все заказы',
-    scope.statuses?.length
-      ? `Статусов: ${scope.statuses.length}`
-      : 'Все статусы',
-    scope.stageIds?.length ? `Этапов: ${scope.stageIds.length}` : 'Все этапы',
-    scope.locationIds?.length
-      ? `Площадок: ${scope.locationIds.length}`
-      : 'Все площадки',
-    scope.includeUnlocated === false ? 'Только с площадкой' : 'Включая выезды',
-  ].join(' · ')
-
   const save = async () => {
     if (locked || !draft?.title.trim()) return
     const savingCompany = activeCompanyId
@@ -260,12 +252,9 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
             )
           : [...previous, result.data]
       )
-      setDraft(clone(result.data))
-      setOriginal(clone(result.data))
-      previousRoleRef.current = clone(result.data)
-      setNotice(
-        'Должность сохранена. Права применяются к следующим запросам сотрудников.'
-      )
+      setDraft(null)
+      setOriginal(null)
+      setNotice('Должность сохранена')
       window.dispatchEvent(new Event('partycrm-company-change'))
     } catch (failure) {
       if (companyRef.current === savingCompany)
@@ -283,11 +272,18 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
     )
   return (
     <div className="space-y-4">
-      <p className="text-sm leading-6 text-slate-600">
-        У сотрудника одна должность. Настройте видимость полей, действия и
-        доступные заказы, затем назначьте должность в карточке сотрудника.
-      </p>
-      {error && (
+      {canManage && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            className={primaryButton}
+            onClick={() => openEditor(newRole())}
+          >
+            Добавить должность
+          </button>
+        </div>
+      )}
+      {error && !draft && (
         <p
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"
@@ -303,71 +299,154 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
           {notice}
         </p>
       )}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <label className="min-w-0 flex-1 text-sm">
-          Должность
-          <select
-            className={`${control} cursor-pointer`}
-            value={draft?._id || ''}
-            disabled={busy}
-            onChange={(event) =>
-              selectRole(
-                roles.find((role) => String(role._id) === event.target.value) ||
-                  newRole()
-              )
-            }
-          >
-            <option value="">Новая должность</option>
-            {roles.map((role) => (
-              <option key={role._id} value={String(role._id)}>
-                {role.title}
-                {role.systemKey ? ' · системная' : ''}
-                {role.active === false ? ' · отключена' : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          className={button}
-          disabled={!canManage || busy}
-          onClick={() => selectRole(newRole())}
-        >
-          Добавить должность
-        </button>
-        <button
-          className={button}
-          disabled={!canManage || !draft || busy}
-          onClick={() =>
-            selectRole({
-              ...clone(draft),
-              _id: undefined,
-              systemKey: null,
-              baseRole: 'performer',
-              title: `${draft.title} (копия)`,
-              revision: 0,
-              active: true,
-            })
-          }
-        >
-          Создать копию
-        </button>
-      </div>
+      {roles.length ? (
+        <ul className="grid list-none gap-3 sm:grid-cols-2">
+          {roles.map((role) => (
+            <li key={role._id} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white">
+              <button
+                type="button"
+                className="flex flex-1 cursor-pointer flex-col items-start gap-2 rounded-xl p-4 text-left hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+                onClick={() => openEditor(role)}
+              >
+                <span className="max-w-full break-words font-semibold text-slate-900">
+                  {role.title}
+                </span>
+                {role.description && (
+                  <span className="line-clamp-2 max-w-full break-words text-sm text-slate-600">
+                    {role.description}
+                  </span>
+                )}
+                {(role.systemKey || role.active === false) && (
+                  <span className="flex flex-wrap gap-2 text-xs">
+                    {role.systemKey && (
+                      <span className="rounded-md bg-slate-100 px-2 py-1 text-slate-700">
+                        Системная
+                      </span>
+                    )}
+                    {role.active === false && (
+                      <span className="rounded-md bg-slate-100 px-2 py-1 text-slate-700">
+                        Отключена
+                      </span>
+                    )}
+                  </span>
+                )}
+              </button>
+              {canManage && (
+                <div className="px-4 pb-4">
+                  <button
+                    type="button"
+                    className={button}
+                    aria-label={`Создать копию должности «${role.title}»`}
+                    onClick={() =>
+                      openEditor({
+                        ...role,
+                        _id: undefined,
+                        systemKey: null,
+                        baseRole: 'performer',
+                        title: `${role.title.slice(0, 92)} (копия)`,
+                        revision: 0,
+                        active: true,
+                      }, true)
+                    }
+                  >
+                    Создать копию
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : !error && (
+        <p className="text-sm text-slate-600">Должностей пока нет.</p>
+      )}
       {draft && (
-        <>
+        <Modal
+          open
+          onClose={closeEditor}
+          tone="party"
+          size="2xl"
+          title={draft._id ? original.title : copyMode ? 'Копия должности' : 'Новая должность'}
+          hasUnsavedChanges={dirty && !busy}
+          unsavedChangesMessage="Изменения должности будут потеряны."
+          footer={({ requestClose }) => (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                className={button}
+                onClick={requestClose}
+              >
+                {readOnly ? 'Закрыть' : 'Отмена'}
+              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  disabled={locked || !draft.title.trim() || Boolean(draft._id && !dirty)}
+                  className={primaryButton}
+                  onClick={save}
+                >
+                  {busy ? 'Сохранение…' : 'Сохранить'}
+                </button>
+              )}
+            </>
+          )}
+        >
           {draft.systemKey === 'owner' && (
-            <p className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
-              Владелец сохраняет полный доступ. Создайте копию, чтобы
-              использовать эту должность как основу.
+            <p className="mb-3 rounded-lg bg-sky-50 p-3 text-sm text-sky-900">
+              У владельца всегда полный доступ.
             </p>
           )}
           {!canManage && (
-            <p className="text-sm text-amber-800">
-              Изменение должностей доступно руководителю с правом управления
-              должностями.
+            <p className="mb-3 text-sm text-slate-600">
+              У вас есть доступ только для просмотра.
             </p>
           )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-sm">
+          <div
+            role="tablist"
+            aria-label="Настройки должности"
+            className="mb-4 grid grid-cols-3 gap-1 border-b border-slate-200 pb-2"
+          >
+            {tabs.map(([key, title], index) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                id={`${tabId}-tab-${key}`}
+                aria-controls={`${tabId}-panel-${key}`}
+                aria-selected={tab === key}
+                tabIndex={tab === key ? 0 : -1}
+                className={`min-h-11 rounded-lg px-1 py-2 text-sm font-semibold ${tab === key ? partyTheme.buttonPrimary : partyTheme.buttonSecondary}`}
+                onClick={() => setTab(key)}
+                onKeyDown={(event) => {
+                  let target
+                  if (event.key === 'ArrowRight') target = (index + 1) % tabs.length
+                  if (event.key === 'ArrowLeft') target = (index + tabs.length - 1) % tabs.length
+                  if (event.key === 'Home') target = 0
+                  if (event.key === 'End') target = tabs.length - 1
+                  if (target === undefined) return
+                  event.preventDefault()
+                  setTab(tabs[target][0])
+                  event.currentTarget.parentElement.children[target]?.focus()
+                }}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+          {error && (
+            <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              {error}
+            </p>
+          )}
+          <section
+            role="tabpanel"
+            id={`${tabId}-panel-main`}
+            aria-labelledby={`${tabId}-tab-main`}
+            hidden={tab !== 'main'}
+            tabIndex={0}
+            className="space-y-3"
+          >
+            <label className="block text-sm">
               Название
               <input
                 className={control}
@@ -377,35 +456,43 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
                 onChange={(event) => set('title', event.target.value)}
               />
             </label>
-            <label className="text-sm">
+            <label className="block text-sm">
               Описание
-              <input
+              <textarea
                 className={control}
+                rows={3}
                 maxLength={1000}
                 value={draft.description || ''}
                 disabled={locked}
                 onChange={(event) => set('description', event.target.value)}
               />
             </label>
-          </div>
-          <details
-            open={scopeExpanded}
-            onToggle={(event) => setScopeExpanded(event.currentTarget.open)}
-            className="rounded-xl border border-sky-100 bg-white"
+            {!draft.systemKey && (
+              <div>
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    disabled={locked}
+                    checked={draft.active !== false}
+                    aria-describedby={`${tabId}-active-help`}
+                    onChange={(event) => set('active', event.target.checked)}
+                  />
+                  Должность активна
+                </label>
+                <p id={`${tabId}-active-help`} className="text-sm text-slate-600">
+                  Перед отключением назначьте сотрудникам другую должность.
+                </p>
+              </div>
+            )}
+          </section>
+          <section
+            role="tabpanel"
+            id={`${tabId}-panel-scope`}
+            aria-labelledby={`${tabId}-tab-scope`}
+            hidden={tab !== 'scope'}
+            tabIndex={0}
           >
-            <summary className="cursor-pointer px-4 py-3">
-              <span className="font-semibold">Какие заказы доступны</span>
-              <span className="mt-1 block text-sm leading-5 text-slate-500">
-                {scopeSummary}
-              </span>
-            </summary>
-            <fieldset
-              disabled={locked}
-              className="space-y-4 border-t border-sky-100 p-4"
-            >
-              <legend className="px-1 font-semibold">
-                Ограничения заказов
-              </legend>
+            <fieldset disabled={locked} className="space-y-4">
               <label className="flex min-h-10 items-center gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -511,8 +598,15 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
                 Заказы без выбранной площадки и выезды
               </label>
             </fieldset>
-          </details>
-          <section className="space-y-3" aria-label="Права должности">
+          </section>
+          <section
+            role="tabpanel"
+            id={`${tabId}-panel-permissions`}
+            aria-labelledby={`${tabId}-tab-permissions`}
+            hidden={tab !== 'permissions'}
+            tabIndex={0}
+            className="space-y-3"
+          >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="font-semibold text-slate-900">
@@ -701,68 +795,7 @@ export default function CompanySettingsRolesContent({ activeCompanyId }) {
               })}
             </div>
           </section>
-          {!draft.systemKey && (
-            <label className="flex min-h-10 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                disabled={locked}
-                checked={draft.active !== false}
-                onChange={(event) => set('active', event.target.checked)}
-              />
-              Должность активна. Для отключения сначала переведите сотрудников
-              на другую должность.
-            </label>
-          )}
-          {draft.systemKey !== 'owner' && canManage && (
-            <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-sky-100 bg-white py-3">
-              <p role="status" className="min-w-0 text-sm text-slate-500">
-                {!draft._id
-                  ? 'Новая должность'
-                  : dirty
-                    ? `Есть несохранённые изменения${changedPermissions ? ` · прав: ${changedPermissions}` : ''}`
-                    : 'Все изменения сохранены'}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {dirty && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className={button}
-                    onClick={() => {
-                      const restored = !draft._id
-                        ? roles.find(
-                            (role) =>
-                              String(role._id) ===
-                              String(previousRoleRef.current?._id)
-                          ) ||
-                          roles[0] ||
-                          newRole()
-                        : original
-                      setDraft(clone(restored))
-                      setOriginal(clone(restored))
-                      setError('')
-                      setNotice('')
-                    }}
-                  >
-                    {draft._id ? 'Отменить изменения' : 'Отменить создание'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={
-                    locked ||
-                    !draft.title.trim() ||
-                    Boolean(draft._id && !dirty)
-                  }
-                  className="min-h-11 cursor-pointer rounded-lg bg-sky-600 px-5 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                  onClick={save}
-                >
-                  {busy ? 'Сохранение…' : 'Сохранить должность'}
-                </button>
-              </div>
-            </div>
-          )}
-        </>
+        </Modal>
       )}
     </div>
   )

@@ -7,10 +7,15 @@ const source = readFileSync(
   'utf8'
 )
 
-test('company settings lists exposes order types dictionary editor', () => {
-  assert.match(source, /title="Типы заказов"/)
-  assert.match(source, /field="orderTypes"/)
-  assert.match(source, /items=\{settings\?\.orderTypes \?\? \[\]\}/)
+test('company settings lists uses the canonical order type catalog', () => {
+  const catalog = readFileSync(
+    new URL('../app/company/settings/content/CompanySettingsOrderTypesContent.js', import.meta.url),
+    'utf8'
+  )
+  assert.match(source, /<CompanySettingsOrderTypesContent activeCompanyId=\{activeCompanyId\}/)
+  assert.doesNotMatch(source, /field="orderTypes"/)
+  assert.match(catalog, /\/api\/party\/order-types\?all=true/)
+  assert.match(catalog, /<PartyOrderTypeCreateModal/)
 })
 
 test('company settings lists exposes client lead source dictionary editor', () => {

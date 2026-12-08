@@ -11,11 +11,12 @@ import {
   getPartyBriefMissingFields,
   getPartyDefaultBriefTemplate,
   hasPartyBriefAnswer,
+  PARTY_BRIEF_COMMENT_FIELD,
   resolvePartyBriefTemplate,
 } from '@helpers/partyBriefTemplates'
 
 const control =
-  'mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 aria-invalid:border-red-700 disabled:bg-slate-50'
+  'mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 aria-invalid:border-red-700 disabled:bg-slate-50 sm:text-sm'
 const display = (value) =>
   typeof value === 'boolean'
     ? value
@@ -45,18 +46,23 @@ const useBriefTemplate = ({
   orderTypeId,
   value,
   orderStatus,
+  booking = false,
 }) => {
   const [remote, setRemote] = useState({ key: '', template: null, error: '' })
   const [retry, setRetry] = useState(0)
-  const key = JSON.stringify([companyId, orderId, orderTypeId, orderStatus, retry])
+  const key = JSON.stringify([companyId, orderId, orderTypeId, orderStatus, booking, retry])
   const shouldFetch = Boolean(
     companyId && !template && orderStatus !== 'closed'
   )
   useEffect(() => {
     if (!shouldFetch) return
     const controller = new AbortController()
+    const params = new URLSearchParams()
+    if (booking) params.set('bookingDraft', '1')
+    if (orderTypeId) params.set('orderTypeId', orderTypeId)
+    if (orderId && (booking || !orderTypeId)) params.set('orderId', orderId)
     apiJson(
-      `/api/party/brief-template${orderTypeId ? `?orderTypeId=${encodeURIComponent(orderTypeId)}` : orderId ? `?orderId=${encodeURIComponent(orderId)}` : ''}`,
+      `/api/party/brief-template?${params}`,
       {
         cache: 'no-store',
         headers: { 'x-partycrm-company-id': companyId },
@@ -76,7 +82,7 @@ const useBriefTemplate = ({
           })
       })
     return () => controller.abort()
-  }, [shouldFetch, companyId, orderId, orderTypeId, key])
+  }, [shouldFetch, companyId, orderId, orderTypeId, booking, key])
   const current = remote.key === key
   return {
     reload: () => setRetry((value) => value + 1),
@@ -142,6 +148,8 @@ export function PartyEventBriefEditor({
   companyId = '',
   orderId = '',
   orderTypeId = '',
+  orderTypeTitle = '',
+  serviceTitles,
   contactOptions,
   onContactDirtyChange,
   timeZone = 'Asia/Krasnoyarsk',
@@ -165,6 +173,7 @@ export function PartyEventBriefEditor({
     orderTypeId,
     value,
     orderStatus,
+    booking,
   })
   const fields =
     loading || error ? [] : getPartyApplicableBriefFields(template, servicesIds)
@@ -173,6 +182,20 @@ export function PartyEventBriefEditor({
     : undefined
   const missingId = missingField?.id
   const missingLabel = missingField?.label
+  const showComment = fields.some(({ id }) => id === PARTY_BRIEF_COMMENT_FIELD.id)
+  const archiveTemplate = showComment
+    ? { ...template, fields: [...template.fields, PARTY_BRIEF_COMMENT_FIELD] }
+    : template
+  const relevantServices = new Set(servicesIds || [])
+  const serviceNames = [...new Set(fields.flatMap((field) => (field.serviceIds || [])
+    .filter((id) => relevantServices.has(String(id)))
+    .map((id) => serviceTitles?.get(String(id)))
+    .filter(Boolean)))]
+  const formReason = template.briefSource === 'type'
+    ? orderTypeTitle ? `Бриф для типа заказа «${orderTypeTitle}»` : 'Бриф выбранного типа заказа'
+    : template.briefSource === 'company'
+      ? 'Общий бриф организации: для этого типа отдельный бриф не настроен'
+      : 'Для этого заказа бриф не настроен'
   useEffect(() => {
     onValidationChange?.({ loading, error, missingId, missingLabel })
   }, [onValidationChange, loading, error, missingId, missingLabel])
@@ -184,11 +207,18 @@ export function PartyEventBriefEditor({
     })
   return (
     <div className="space-y-4">
-      <p className="text-sm text-slate-600">
-        {booking
-          ? 'Заполните обязательные поля для бронирования. Заявку можно сохранить с неполным брифом.'
-          : 'Вопросы зависят от выбранных услуг. Заказ можно сохранить незаполненным. Обязательные вопросы проверяются при передаче, если это задано в настройках этапа.'}
-      </p>
+      {!booking && (
+        <p className="text-sm text-slate-600">
+          Обязательные вопросы проверяются при передаче, если это задано в настройках этапа.
+        </p>
+      )}
+      {booking && !loading && !error && (
+        <div className="space-y-1">
+          <p className="text-sm font-semibold text-slate-900">{formReason}</p>
+          {serviceNames.length > 0 && <p className="text-sm text-slate-600">Добавлены вопросы по услугам: {serviceNames.join(', ')}.</p>}
+          {showComment && <p className="text-sm text-slate-600">Подходящих вопросов нет. При желании оставьте комментарий.</p>}
+        </div>
+      )}
       {loading && (
         <p role="status" className="text-sm text-slate-500">
           Загрузка формы брифа…
@@ -214,7 +244,7 @@ export function PartyEventBriefEditor({
       <fieldset
         aria-busy={loading}
         disabled={disabled || loading || Boolean(error)}
-        className="grid min-w-0 gap-4 rounded-xl border border-sky-100 bg-white p-3 sm:grid-cols-2 sm:p-4"
+        className="grid min-w-0 gap-4 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-2 sm:p-4"
       >
         <legend className="px-1 font-semibold text-slate-900">
           {template.title || 'Бриф заказа'}
@@ -339,7 +369,7 @@ export function PartyEventBriefEditor({
         />
       ) : null}
       {!loading && !error ? (
-        <ArchivedAnswers value={value} template={template} />
+        <ArchivedAnswers value={value} template={archiveTemplate} />
       ) : null}
     </div>
   )

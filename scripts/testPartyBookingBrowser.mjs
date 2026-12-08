@@ -52,9 +52,14 @@ export async function runPartyBookingBrowserTest({
   service,
   root,
 }) {
+  await connection.db.collection('services').updateMany(
+    { tenantId: company._id, _id: { $ne: service._id } },
+    { $set: { status: 'archived' } }
+  )
   const multiPlace = process.argv.includes('--multi-place-only')
     ? await seedMultiPlaceBrowserCheckout(connection, company._id)
     : null
+  const wizardFollowupOnly = process.argv.includes('--wizard-followup-only')
   const { chromium } = await loadPlaywright()
   const port = await new Promise((resolve) => {
     const server = net.createServer().listen(0, '127.0.0.1', () => {
@@ -307,7 +312,7 @@ export async function runPartyBookingBrowserTest({
       const next = () => dialog.getByRole('button', { name: 'Далее', exact: true }).click()
       const group = (room) => dialog.getByRole('group', { name: room.title, exact: true })
       await selectExistingClient()
-      await dialog.getByRole('button', { name: 'Оформить бронирование', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
       await dialog.getByLabel('Тип заказа', { exact: true }).selectOption(String(type._id))
       await next()
       await dialog.getByLabel('Помещение', { exact: true }).selectOption(String(roomA._id))
@@ -318,8 +323,9 @@ export async function runPartyBookingBrowserTest({
       await next()
 
       for (const [room, rounds] of [[roomA, '2'], [roomB, '3']]) {
-        await group(room).getByRole('combobox', { name: `Добавить услугу — ${room.title}`, exact: true }).selectOption(String(activity._id))
-        const row = group(room).getByRole('listitem').filter({ hasText: activity.title })
+        const services = dialog.getByRole('region', { name: `Услуги — ${room.title}`, exact: true })
+        await services.getByRole('combobox', { name: `Добавить услугу — ${room.title}`, exact: true }).selectOption(String(activity._id))
+        const row = services.getByRole('listitem').filter({ hasText: activity.title })
         await row.getByRole('spinbutton', { name: 'Раунды', exact: true }).fill(rounds)
       }
       await checkLayout()
@@ -379,13 +385,33 @@ export async function runPartyBookingBrowserTest({
     }
     if (process.argv.includes('--flexible-only')) {
       await selectExistingClient()
-      await dialog.getByRole('button', { name: 'Оформить бронирование', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
       await dialog.getByLabel('Тип заказа', { exact: true }).selectOption(String(type._id))
       await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
       await dialog.getByLabel('Место проведения', { exact: true }).selectOption('company_location')
-      await dialog.getByLabel('Помещение', { exact: true }).selectOption(String(location._id))
+      const currentRoom = dialog.getByLabel('Помещение', { exact: true })
+      const addRoom = dialog.getByRole('button', { name: 'Новое помещение', exact: true })
+      const roomEditor = page.getByRole('dialog', { name: 'Новое помещение', exact: true })
+      await currentRoom.selectOption(String(location._id))
+      await addRoom.click()
+      await roomEditor.getByLabel('Название', { exact: true }).fill('Отменённое помещение')
+      await roomEditor.getByRole('button', { name: 'Отмена', exact: true }).click()
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Закрыть без сохранения', exact: true }).click()
+      assert.equal(await currentRoom.inputValue(), String(location._id))
+      await addRoom.click()
+      await roomEditor.getByLabel('Название', { exact: true }).fill('Помещение из заявки')
+      const [createdRoomResponse] = await Promise.all([
+        page.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/locations' && response.request().method() === 'POST'),
+        roomEditor.getByRole('button', { name: 'Добавить помещение', exact: true }).click(),
+      ])
+      assert.equal(createdRoomResponse.status(), 201)
+      const { data: createdRoom } = await createdRoomResponse.json()
+      await roomEditor.waitFor({ state: 'hidden' })
+      assert.equal(await currentRoom.inputValue(), String(createdRoom._id))
+      assert.equal(await currentRoom.locator('option:checked').textContent(), 'Помещение из заявки')
+      await currentRoom.selectOption(String(location._id))
       await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
-      await dialog.getByRole('button', { name: 'Создать услугу', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Новая услуга', exact: true }).click()
 
       const editor = page.getByRole('dialog', { name: 'Новая услуга', exact: true })
       const title = 'Игра с гибким расчётом'
@@ -541,6 +567,17 @@ export async function runPartyBookingBrowserTest({
       await format.selectOption({ label: 'С финалом (+250 ₽ · +10 мин)' })
       await item.getByText(/85 мин за выполнение.*2[\s\u00A0]050 ₽/).waitFor()
       await dialog.getByText(/Программа: 85 мин.*2[\s\u00A0]050 ₽/).waitFor()
+      await item.getByRole('button', { name: `Редактировать услугу ${title}`, exact: true }).click()
+      const editCatalogService = page.getByRole('dialog', { name: 'Редактировать услугу', exact: true })
+      await editCatalogService.getByLabel('Название услуги', { exact: true }).fill(`${title} — обновлена`)
+      await editCatalogService.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await editCatalogService.waitFor({ state: 'hidden' })
+      await item.getByText(`${title} — обновлена`, { exact: true }).waitFor()
+      assert.equal(await item.getByRole('spinbutton', { name: 'Число раундов', exact: true }).inputValue(), '2')
+      assert.equal(await distance.inputValue(), '12')
+      assert.equal(await item.getByRole('checkbox', { name: /Дополнительный реквизит/ }).isChecked(), true)
+      assert.equal(await format.locator('option:checked').textContent(), 'С финалом (+250 ₽ · +10 мин)')
+      assert.equal(await dialog.getByText('Редактировать услугу из справочника', { exact: true }).count(), 0)
       await checkLayout()
 
       const [savedResponse] = await Promise.all([
@@ -565,23 +602,63 @@ export async function runPartyBookingBrowserTest({
       assert.deepEqual(errors, [], 'Browser runtime errors')
       return
     }
-    await dialog.getByRole('button', { name: 'Сохранить заявку', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Сохранить как заявку', exact: true }).click()
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true')
-    const directClient = dialog.getByRole('button', { name: 'Создать клиента', exact: true })
+    await clientTrigger.click()
+    assert.equal(await clientResults.count(), 0)
+    await clientSearch.fill('   ')
+    assert.equal(await clientResults.count(), 0)
+    assert.equal(await clientPicker.getByText('Клиенты не найдены.', { exact: false }).count(), 0)
+    await searchClients(client.firstName)
+    await clientResults.waitFor()
+    await clientSearch.clear()
+    await clientResults.waitFor({ state: 'hidden' })
+    await clientPicker.getByRole('button', { name: 'Закрыть', exact: true }).click()
+
+    const directClient = dialog.getByRole('button', { name: 'Новый клиент', exact: true })
     await directClient.click()
     await newClientDialog.getByLabel('ФИО', { exact: true }).fill('Новый Клиент')
-    await newClientDialog.getByLabel('Телефон', { exact: true }).fill('900000046')
-    await newClientDialog.getByRole('button', { name: 'Создать и выбрать', exact: true }).click()
-    await newClientDialog.getByRole('alert').filter({ hasText: 'Введите полный номер телефона или очистите поле.' }).waitFor()
+    await newClientDialog.getByLabel('MAX — телефон или ссылка max.ru', { exact: true }).fill('https://max.ru/u/party-test')
+    await newClientDialog.getByLabel('Город', { exact: true }).fill('Красноярск')
+    await newClientDialog.getByLabel('Улица', { exact: true }).fill('Тестовая')
     await newClientDialog.getByRole('button', { name: 'Отмена', exact: true }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Закрыть без сохранения', exact: true }).click()
     await newClientDialog.waitFor({ state: 'hidden' })
-    await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'Создать клиента')
+    await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'Новый клиент')
     assert.equal(await clientPicker.count(), 0)
-    console.log('PASS browser: direct client creation checks partial phone and returns to the lead')
+    assert.ok((await clientTrigger.textContent()).includes('Выбрать клиента'))
+
+    await directClient.click()
+    await newClientDialog.getByLabel('ФИО', { exact: true }).fill('Новый Клиент')
+    await newClientDialog.getByLabel('MAX — телефон или ссылка max.ru', { exact: true }).fill('https://max.ru/u/party-test')
+    await newClientDialog.getByLabel('Город', { exact: true }).fill('Красноярск')
+    await newClientDialog.getByLabel('Улица', { exact: true }).fill('Тестовая')
+    const [fullClientResponse] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/clients' && response.request().method() === 'POST'),
+      newClientDialog.getByRole('button', { name: 'Создать и выбрать', exact: true }).click(),
+    ])
+    assert.equal(fullClientResponse.status(), 201)
+    const { data: fullClient } = await fullClientResponse.json()
+    assert.equal(fullClient.max, 'https://max.ru/u/party-test')
+    assert.equal(fullClient.town, 'Красноярск')
+    assert.equal(fullClient.address.street, 'Тестовая')
+    await newClientDialog.waitFor({ state: 'hidden' })
+    assert.ok((await clientTrigger.textContent()).includes('Клиент'))
+    await dialog.getByRole('button', { name: 'Редактировать клиента', exact: true }).click()
+    const editClientDialog = page.getByRole('dialog', { name: 'Редактировать клиента', exact: true })
+    assert.equal(await editClientDialog.getByLabel('Улица', { exact: true }).inputValue(), 'Тестовая')
+    await editClientDialog.getByLabel('ФИО', { exact: true }).fill('Клиент Уточнённый')
+    await editClientDialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+    await editClientDialog.waitFor({ state: 'hidden' })
+    assert.ok((await clientTrigger.textContent()).includes('Уточнённый'))
+    await clientTrigger.click()
+    await clientPicker.getByRole('button', { name: 'Убрать клиента', exact: true }).click()
+    console.log('PASS browser: lookup stays blank without a query and shared client form saves MAX and address or returns the unchanged selection on cancellation')
 
     const clientsCollection = connection.db.collection('clients')
     const existingPhoneCount = await clientsCollection.countDocuments({ tenantId: company._id, phone: client.phone })
-    await directClient.click()
+    await clientTrigger.click()
+    await clientPicker.getByRole('button', { name: 'Быстро создать', exact: true }).click()
     await newClientDialog.getByLabel('ФИО', { exact: true }).fill('Повторный клиент')
     await newClientDialog.getByLabel('Телефон', { exact: true }).fill(String(client.phone).slice(1))
     const [duplicateResponse] = await Promise.all([
@@ -664,7 +741,7 @@ export async function runPartyBookingBrowserTest({
     await leadAction('newClient', 'clicks', () => clientTrigger.click())
     assert.deepEqual(await searchClients(newClientQuery, 'newClient'), [])
     await clientPicker.getByText('Клиент с таким номером не найден. При создании номер подставится автоматически.', { exact: true }).waitFor()
-    const createClient = clientPicker.getByRole('button', { name: 'Создать клиента', exact: true })
+    const createClient = clientPicker.getByRole('button', { name: 'Быстро создать', exact: true })
     await leadAction('newClient', 'clicks', () => createClient.click())
     const clientPhone = newClientDialog.getByLabel('Телефон', { exact: true })
     assert.equal((await clientPhone.inputValue()).replace(/\D/g, ''), '9000000467')
@@ -702,7 +779,7 @@ export async function runPartyBookingBrowserTest({
     assert.equal((await clientTrigger.textContent()).replace(/\D/g, '').slice(-10), '9000000467')
     const [newLeadResponse] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/orders' && response.request().method() === 'POST'),
-      leadAction('newClient', 'clicks', () => dialog.getByRole('button', { name: 'Сохранить заявку', exact: true }).click()),
+      leadAction('newClient', 'clicks', () => dialog.getByRole('button', { name: 'Сохранить как заявку', exact: true }).click()),
     ])
     assert.equal(newLeadResponse.ok(), true)
     const newLeadBody = await newLeadResponse.json()
@@ -736,7 +813,7 @@ export async function runPartyBookingBrowserTest({
     assert.ok((await clientTrigger.textContent()).includes(client.firstName))
     assert.equal(await dialog.getByLabel('Суть обращения').inputValue(), leadComment)
     const leadSaved = page.waitForResponse((response) => response.url().endsWith('/api/party/orders') && response.request().method() === 'POST')
-    await leadAction('existingClient', 'clicks', () => dialog.getByRole('button', { name: 'Сохранить заявку', exact: true }).click())
+    await leadAction('existingClient', 'clicks', () => dialog.getByRole('button', { name: 'Сохранить как заявку', exact: true }).click())
     const leadResponse = await leadSaved
     assert.equal(leadResponse.ok(), true)
     const leadBody = await leadResponse.json()
@@ -752,7 +829,7 @@ export async function runPartyBookingBrowserTest({
     await selectExistingClient()
     const bookingLeadComment = 'Заметка для проверки создания типа заказа'
     await dialog.getByLabel('Суть обращения').fill(bookingLeadComment)
-    const beginBooking = dialog.getByRole('button', { name: 'Оформить бронирование', exact: true })
+    const beginBooking = dialog.getByRole('button', { name: 'Далее', exact: true })
     await beginBooking.click()
     await dialog.getByRole('heading', { name: 'Тип', exact: true }).waitFor()
     await dialog.getByRole('button', { name: '1. Клиент', exact: true }).click()
@@ -811,7 +888,6 @@ export async function runPartyBookingBrowserTest({
 
     await dialog.getByRole('button', { name: 'Назад', exact: true }).click()
     assert.ok((await clientTrigger.textContent()).includes(client.firstName))
-    await dialog.getByRole('button', { name: 'Назад', exact: true }).click()
     assert.equal(await dialog.getByLabel('Суть обращения').inputValue(), bookingLeadComment)
     await beginBooking.click()
     assert.equal(await orderTypeSelect.inputValue(), String(createdType._id))
@@ -833,6 +909,30 @@ export async function runPartyBookingBrowserTest({
     await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
     await place.selectOption('client_address')
     const addressEditor = dialog.getByRole('group', { name: 'Адрес выезда', exact: true })
+    const suggestionQuery = addressEditor.getByRole('combobox', { name: 'Поиск адреса', exact: true })
+    const manualAddress = addressEditor.getByRole('textbox', { name: 'Адрес выезда', exact: true })
+    const suggestionPath = '**/api/party/order-options/address-suggestions'
+    const suggestedLabel = 'г Красноярск, ул Тестовая, д 12'
+    await page.route(suggestionPath, (route) => {
+      const { query } = route.request().postDataJSON()
+      if (query === 'Недоступный адрес') return route.fulfill({ status: 503, json: { success: false } })
+      const suggestions = query === 'Красноярск Тестовая'
+        ? [{ label: suggestedLabel, address: { town: 'Красноярск', street: 'Тестовая', house: '12', room: '' } }] : []
+      return route.fulfill({ json: { success: true, data: suggestions } })
+    })
+    await suggestionQuery.fill('Красноярск Тестовая')
+    await addressEditor.getByRole('option', { name: suggestedLabel, exact: true }).click()
+    await place.selectOption('company_location')
+    await place.selectOption('client_address')
+    assert.equal(await suggestionQuery.inputValue(), suggestedLabel)
+    await suggestionQuery.fill('Без совпадений')
+    await addressEditor.getByText('Адрес не найден.', { exact: false }).waitFor()
+    await suggestionQuery.fill('Недоступный адрес')
+    await addressEditor.getByText('Подсказки недоступны.', { exact: false }).waitFor()
+    await addressEditor.getByRole('button', { name: 'Ввести адрес вручную', exact: true }).click()
+    assert.equal(await manualAddress.inputValue(), 'Недоступный адрес')
+    await page.unroute(suggestionPath)
+    await addressEditor.getByText('Город и детали адреса', { exact: true }).click()
     const city = addressEditor.getByRole('combobox', { name: 'Город', exact: true })
     const cityName = 'Красноярск'
     const cityOption = city.getByRole('option', { name: cityName, exact: true })
@@ -862,7 +962,11 @@ export async function runPartyBookingBrowserTest({
     await place.selectOption('company_location')
     const [townsResponse] = await Promise.all([
       page.waitForResponse((response) => new URL(response.url()).pathname === townsPath && response.request().method() === 'GET'),
-      place.selectOption('client_address'),
+      (async () => {
+        await place.selectOption('client_address')
+        await addressEditor.getByRole('button', { name: 'Ввести адрес вручную', exact: true }).click()
+        await addressEditor.getByText('Город и детали адреса', { exact: true }).click()
+      })(),
     ])
     assert.equal(townsResponse.ok(), true)
     assert.ok((await townsResponse.json()).data.towns.includes(cityName))
@@ -882,10 +986,17 @@ export async function runPartyBookingBrowserTest({
     assert.equal(await quantity.isEnabled(), true)
     await dialog.getByRole('button', { name: 'Убрать', exact: true }).click()
     await selectedServices.waitFor({ state: 'hidden' })
-    await dialog.getByRole('button', { name: 'Создать услугу', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Новая услуга', exact: true }).click()
     const newService = page.getByRole('dialog', { name: 'Новая услуга', exact: true })
     const newServiceTitle = 'Услуга проверки мастера'
     await newService.getByLabel('Название услуги', { exact: true }).fill(newServiceTitle)
+    await newService.getByRole('button', { name: 'Создать группу', exact: true }).click()
+    const newGroup = page.getByRole('dialog', { name: 'Новая группа услуг', exact: true })
+    await newGroup.getByLabel('Название группы', { exact: true }).fill('Группа из заявки')
+    await newGroup.getByRole('button', { name: 'Создать', exact: true }).click()
+    await newGroup.waitFor({ state: 'hidden' })
+    assert.equal(await newService.getByLabel('Группа', { exact: true }).locator('option:checked').textContent(), 'Группа из заявки')
+    assert.equal(await newService.getByLabel('Название услуги', { exact: true }).inputValue(), newServiceTitle)
     await newService.getByLabel('Длительность, мин', { exact: true }).fill('45')
     await newService.getByRole('button', { name: 'Сохранить', exact: true }).click()
     await newService.waitFor({ state: 'hidden' })
@@ -943,10 +1054,18 @@ export async function runPartyBookingBrowserTest({
     assert.ok((await selectCalendarPeriod(bookingYear, '2027', `2027-${otherMonth}-01`, 31)).ok())
     assert.equal(await bookingMonth.inputValue(), otherMonth)
     let failAvailability = true
+    let removeSelectedSlot = false
     await page.route('**/api/party/orders/availability', async (route) => {
-      if (failAvailability && route.request().postDataJSON()?.dateFrom === '2027-11-01') {
+      const request = route.request().postDataJSON()
+      if (failAvailability && request?.dateFrom === '2027-11-01') {
         failAvailability = false
         await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ success: false, error: { code: 'qa_booking_unavailable', message: 'Проверка временно недоступна' } }) })
+      } else if (removeSelectedSlot && request?.dateFrom === '2027-11-01' && request.durationMinutes === 61) {
+        const response = await route.fetch()
+        const body = await response.json()
+        const day = body.data.days.find(({ date }) => date === '2027-11-15')
+        day.slots = day.slots.filter(({ startsAt }) => Date.parse(startsAt) !== Date.parse('2027-11-15T03:00:00Z'))
+        await route.fulfill({ response, json: body })
       } else await route.continue()
     })
     assert.equal((await selectCalendarPeriod(bookingMonth, '11', '2027-11-01', 30)).status(), 503)
@@ -956,10 +1075,34 @@ export async function runPartyBookingBrowserTest({
       .getByRole('button', { name: /2027-11-15: есть свободное время/ })
       .click()
     await dialog.getByRole('button', { name: /^10:00 — 11:00$/ }).click()
+    const rentalMinutes = dialog.getByRole('spinbutton', { name: /Длительность аренды/ })
+    const availabilityGrid = dialog.getByLabel('Календарь свободных дней')
+    await rentalMinutes.fill('50')
+    assert.equal(await availabilityGrid.isVisible(), true)
+    await dialog.getByText('Указано 50 мин. Для выбранных услуг нужно 60 мин.', { exact: true }).waitFor()
+    await dialog.getByRole('button', { name: /^10:00 — 10:50$/, pressed: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
+    await dialog.getByRole('heading', { name: 'Бриф', exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Назад', exact: true }).click()
+    const recalculated = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/orders/availability' &&
+      response.request().postDataJSON()?.durationMinutes === 60)
+    await rentalMinutes.fill('59')
+    await rentalMinutes.fill('60')
+    assert.equal((await recalculated).ok(), true)
+    await dialog.getByRole('button', { name: /^10:00 — 11:00$/, pressed: true }).waitFor()
+    assert.equal(await dialog.getByText('Указано 50 мин.', { exact: false }).count(), 0)
+    removeSelectedSlot = true
+    await rentalMinutes.fill('61')
+    await dialog.getByText('Прежнее время недоступно. Выберите новый интервал.', { exact: true }).waitFor()
+    assert.equal(await availabilityGrid.isVisible(), true)
+    assert.equal(await dialog.getByRole('button', { name: /2027-11-15/, pressed: true }).count(), 1)
+    await rentalMinutes.fill('60')
+    await dialog.getByRole('button', { name: /^10:00 — 11:00$/ }).click()
     await checkLayout()
     await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
     await dialog.getByRole('heading', { name: 'Бриф', exact: true }).waitFor()
     assert.equal(await clientTrigger.count(), 0)
+    await dialog.getByText(`Бриф для типа заказа «${type.title}»`, { exact: true }).waitFor()
     await dialog.getByText('Дополнительный контакт', { exact: true }).waitFor()
     await dialog.getByLabel(/^Пожелания/).waitFor()
     await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
@@ -1035,7 +1178,7 @@ export async function runPartyBookingBrowserTest({
     await page.unroute('**/api/party/orders')
     console.log('PASS browser: committed create with lost response recovers the same order and advance after reload')
     await page
-      .getByRole('dialog', { name: 'Бронирование', exact: true })
+      .getByRole('dialog', { name: 'Новая заявка', exact: true })
       .waitFor({ state: 'hidden' })
     let editor = page.getByRole('dialog').last()
     await editor.getByRole('tab', { name: 'Финансы', exact: true }).click()
@@ -1074,33 +1217,35 @@ export async function runPartyBookingBrowserTest({
     console.log(
       'PASS browser: actual advance and partial expected payment keep cash distinct'
     )
-    await editor.getByRole('tab', { name: 'Приглашение', exact: true }).click()
-    await editor
-      .getByRole('button', { name: 'Создать приглашение', exact: true })
-      .click()
-    await editor
-      .getByRole('button', { name: 'Опубликовать', exact: true })
-      .click()
-    const invitation = editor.getByLabel('Публичная ссылка', { exact: true })
-    await invitation.waitFor()
-    const publicUrl = await invitation.inputValue()
-    const publicPage = await context.newPage()
-    assert.equal((await publicPage.goto(publicUrl)).status(), 200)
-    assert.doesNotMatch(
-      await publicPage.locator('body').innerText(),
-      /79991234567|Внутреннее имя|Длинный бриф/
-    )
-    await editor
-      .getByRole('button', { name: 'Отключить ссылку', exact: true })
-      .click()
-    await editor
-      .getByRole('button', { name: 'Опубликовать', exact: true })
-      .waitFor()
-    assert.equal((await publicPage.goto(publicUrl)).status(), 404)
-    await publicPage.close()
-    console.log(
-      'PASS browser: invitation preview/publish/revoke hides internal fields'
-    )
+    if (!wizardFollowupOnly) {
+      await editor.getByRole('tab', { name: 'Приглашение', exact: true }).click()
+      await editor
+        .getByRole('button', { name: 'Создать приглашение', exact: true })
+        .click()
+      await editor
+        .getByRole('button', { name: 'Опубликовать', exact: true })
+        .click()
+      const invitation = editor.getByLabel('Публичная ссылка', { exact: true })
+      await invitation.waitFor()
+      const publicUrl = await invitation.inputValue()
+      const publicPage = await context.newPage()
+      assert.equal((await publicPage.goto(publicUrl)).status(), 200)
+      assert.doesNotMatch(
+        await publicPage.locator('body').innerText(),
+        /79991234567|Внутреннее имя|Длинный бриф/
+      )
+      await editor
+        .getByRole('button', { name: 'Отключить ссылку', exact: true })
+        .click()
+      await editor
+        .getByRole('button', { name: 'Опубликовать', exact: true })
+        .waitFor()
+      assert.equal((await publicPage.goto(publicUrl)).status(), 404)
+      await publicPage.close()
+      console.log(
+        'PASS browser: invitation preview/publish/revoke hides internal fields'
+      )
+    }
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Отмена', exact: true })
@@ -1111,6 +1256,14 @@ export async function runPartyBookingBrowserTest({
     )
     const leadCard = page.locator(`article[data-party-order-board-id="${leadBody.data._id}"]`)
     const stageMenu = page.getByRole('menu')
+    const companyBriefs = connection.db.collection('briefTemplates')
+    const latestCompanyBrief = await companyBriefs.findOne({ tenantId: company._id }, { sort: { revision: -1 } })
+    const gateBrief = await companyBriefs.insertOne({
+      tenantId: company._id,
+      revision: (latestCompanyBrief?.revision || 0) + 1,
+      title: 'Проверка обязательного брифа',
+      fields: [{ id: 'preferences', label: 'Пожелания', type: 'text', required: true }],
+    })
     await leadCard.getByRole('button', { name: /^Переместить заказ/ }).click()
     const [briefGate] = await Promise.all([
       page.waitForResponse((response) =>
@@ -1133,6 +1286,7 @@ export async function runPartyBookingBrowserTest({
     ))
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    await companyBriefs.deleteOne({ _id: gateBrief.insertedId, tenantId: company._id })
     console.log('PASS browser: an incomplete brief blocks a move and opens the focused Brief tab')
 
     const bookingWizard = page.getByRole('dialog', { name: 'Параметры заказа', exact: true })
@@ -1210,6 +1364,42 @@ export async function runPartyBookingBrowserTest({
       await orders.updateOne(leadFilter, { $set: previousPlace })
     }
     console.log('PASS browser: existing order resumes on the missing time step from a direct link')
+
+    if (wizardFollowupOnly) {
+      await page.goto(`${origin}/company/settings/order-types`, { waitUntil: 'domcontentloaded' })
+      assert.equal(new URL(page.url()).pathname, '/company/settings/lists')
+      const catalog = page.getByRole('region', { name: 'Типы заказов', exact: true })
+      const card = catalog.getByRole('button', { name: newTypeTitle, exact: true })
+      const typeEditor = page.getByRole('dialog', { name: 'Тип заказа', exact: true })
+      await card.click()
+      assert.equal(await typeEditor.getByLabel('Название типа').inputValue(), newTypeTitle)
+      await typeEditor.getByRole('button', { name: 'В архив', exact: true }).click()
+      await typeEditor.waitFor({ state: 'hidden' })
+      assert.equal(await card.count(), 0)
+      await catalog.getByLabel('Показать архивные').check()
+      await catalog.getByRole('button', { name: new RegExp(newTypeTitle) }).click()
+      await typeEditor.getByRole('button', { name: 'Восстановить', exact: true }).click()
+      await typeEditor.waitFor({ state: 'hidden' })
+      await card.waitFor()
+
+      await catalog.getByRole('button', { name: 'Добавить тип', exact: true }).click()
+      const settingsTypeTitle = 'Тип из списков компании'
+      await newTypeDialog.getByLabel('Название типа', { exact: true }).fill(settingsTypeTitle)
+      await newTypeDialog.getByRole('button', { name: 'Добавить тип', exact: true }).click()
+      await newTypeDialog.waitFor({ state: 'hidden' })
+      await catalog.getByRole('button', { name: settingsTypeTitle, exact: true }).waitFor()
+      await page.goto(`${origin}/company/work?companyId=${company._id}`, { waitUntil: 'domcontentloaded' })
+      await addOrder.click()
+      await selectExistingClient()
+      await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
+      await orderTypeSelect.selectOption({ label: settingsTypeTitle })
+      console.log('PASS browser: order type catalog redirects, edits, archives, restores and synchronizes with the wizard')
+
+      await checkLimitedIntake()
+      await context.close()
+      assert.deepEqual(errors, [], 'Browser runtime errors')
+      return
+    }
 
     await page.getByRole('button', { name: 'Список', exact: true }).click()
     await page.getByLabel(/^Сортировка/).selectOption('event_asc')
@@ -1655,7 +1845,7 @@ export async function runPartyBookingBrowserTest({
     await page.getByRole('button', { name: '+ Заказ', exact: true }).click()
     await beginBooking.click()
     await dialog.getByRole('heading', { name: 'Клиент', exact: true }).waitFor()
-    await dialog.getByRole('button', { name: 'Создать клиента', exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Новый клиент', exact: true }).waitFor()
     await dialog.getByRole('button', { name: 'Далее', exact: true }).click()
     await dialog.getByRole('alert').filter({ hasText: 'Выберите или создайте клиента.' }).waitFor()
     await selectExistingClient()
@@ -1922,6 +2112,7 @@ export async function runPartyBookingBrowserTest({
 
     await page.goto(`${origin}/company/settings/order-types`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: 'Добавить тип', exact: true }).click()
+    assert.equal(new URL(page.url()).pathname, '/company/settings/lists')
     await page.getByRole('dialog', { name: 'Новый тип заказа', exact: true }).getByLabel('Название типа').waitFor()
     console.log('PASS browser: settings opens the order-type creation dialog')
 
@@ -1987,145 +2178,151 @@ export async function runPartyBookingBrowserTest({
     }
     console.log('PASS browser: onboarding actions remain available after completing the setup')
 
-    const managerUserId = new Types.ObjectId()
-    const managerStaffId = new Types.ObjectId()
-    const managerPositionId = new Types.ObjectId()
-    const intakePermissions = {
-      orders: 'edit',
-      'orders.create': 'edit',
-      'orders.title': 'read',
-      'orders.status': 'read',
-      'orders.workflowStageId': 'read',
-      'orders.clientId': 'edit',
-      'orders.client.name': 'edit',
-      'orders.client.phone': 'edit',
-      'orders.adminComment': 'edit',
-      'clients.create': 'edit',
-    }
-    await connection.db.collection('users').insertOne({
-      _id: managerUserId, phone: '79990000097', firstName: 'Менеджер проверки',
-      role: 'user', status: 'active', interfaceRoles: ['company'], lastWorkspace: 'company',
-    })
-    await connection.db.collection('roles').insertOne({
-      _id: managerPositionId, tenantId: company._id, title: 'Приём заявок',
-      baseRole: 'admin', systemKey: null, active: true, revision: 0,
-      permissions: intakePermissions,
-      orderScope: { includeUnlocated: true, assignedOnly: false, locationIds: [], stageIds: [], statuses: [] },
-    })
-    await connection.db.collection('staff').insertOne({
-      _id: managerStaffId, tenantId: company._id, authUserId: String(managerUserId),
-      firstName: 'Менеджер проверки', role: 'admin', status: 'active',
-      positionId: managerPositionId, locationIds: [],
-    })
-    const managerContext = await browser.newContext({
-      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
-      locale: 'ru-RU', timezoneId: 'Asia/Krasnoyarsk',
-    })
-    try {
-      const managerSession = Buffer.from(JSON.stringify({ uid: String(managerUserId), phone: '79990000097', iat: Date.now() })).toString('base64url')
-      await managerContext.addCookies([{
-        name: 'partycrm_session',
-        value: `${managerSession}.${createHmac('sha256', secret).update(managerSession).digest('base64url')}`,
-        url: origin,
-      }])
-      const managerPage = await managerContext.newPage()
-      activePage = managerPage
-      managerPage.setDefaultTimeout(12000)
-      managerPage.on('pageerror', (error) => errors.push(error.message))
-      const managerDialog = managerPage.getByRole('dialog', { name: 'Новая заявка', exact: true })
-      const managerPicker = managerPage.getByRole('dialog', { name: 'Выбор клиента', exact: true })
-      const managerClientForm = managerPage.getByRole('dialog', { name: 'Новый клиент', exact: true })
-      const managerClientTrigger = managerDialog.getByRole('button', { name: /^Основной клиент:/ })
-      const managerHeaders = { 'x-partycrm-company-id': String(company._id) }
-      const managerLookup = async (query) => {
-        await managerClientTrigger.click()
-        const [response] = await Promise.all([
-          managerPage.waitForResponse((candidate) => {
-            const url = new URL(candidate.url())
-            return url.pathname === clientOptionsPath && candidate.request().method() === 'GET' && url.searchParams.get('q') === query
-          }),
-          managerPicker.getByLabel('Поиск клиента', { exact: true }).fill(query),
-        ])
-        assert.equal(response.status(), 200)
-        return (await response.json()).data
+    async function checkLimitedIntake() {
+      const managerUserId = new Types.ObjectId()
+      const managerStaffId = new Types.ObjectId()
+      const managerPositionId = new Types.ObjectId()
+      const intakePermissions = {
+        orders: 'edit',
+        'orders.create': 'edit',
+        'orders.title': 'read',
+        'orders.status': 'read',
+        'orders.workflowStageId': 'read',
+        'orders.clientId': 'edit',
+        'orders.client.name': 'edit',
+        'orders.client.phone': 'edit',
+        'orders.adminComment': 'edit',
+        'clients.create': 'edit',
       }
-      const openManagerLead = async () => {
-        await managerPage.goto(`${origin}/company/work?companyId=${company._id}`, { waitUntil: 'domcontentloaded' })
-        await managerPage.getByRole('button', { name: '+ Заказ', exact: true }).click()
-        await managerDialog.waitFor()
-      }
-      await openManagerLead()
-      const boardColumns = managerPage.getByRole('region', {
-        name: 'Колонки доски заказов',
-        includeHidden: true,
+      await connection.db.collection('users').insertOne({
+        _id: managerUserId, phone: '79990000097', firstName: 'Менеджер проверки',
+        role: 'user', status: 'active', interfaceRoles: ['company'], lastWorkspace: 'company',
       })
-      await boardColumns.locator('header h2').last().waitFor()
-      await managerPage.waitForFunction(() =>
-        document.documentElement.scrollWidth === document.documentElement.clientWidth
-      )
-      assert.ok(await boardColumns.evaluate((element) => element.scrollWidth > element.clientWidth))
-      const managerMatches = await managerLookup(String(client.phone))
-      assert.ok(managerMatches.some((person) => String(person._id) === String(client._id)))
-      await managerPicker.getByRole('list', { name: 'Клиенты', exact: true }).getByRole('button', { name: client.firstName }).tap()
-      await managerPicker.waitFor({ state: 'hidden' })
-      assert.ok((await managerClientTrigger.textContent()).includes(client.firstName))
-      await managerClientTrigger.click()
-      await managerPicker.getByRole('button', { name: 'Создать клиента', exact: true }).click()
-      await managerClientForm.getByLabel('ФИО', { exact: true }).fill('Ролевой Клиент')
-      await managerClientForm.getByLabel('Телефон', { exact: true }).fill('9000000488')
-      const [managerClientResponse] = await Promise.all([
-        managerPage.waitForResponse((response) => new URL(response.url()).pathname === clientOptionsPath && response.request().method() === 'POST'),
-        managerClientForm.getByRole('button', { name: 'Создать и выбрать', exact: true }).click(),
-      ])
-      assert.equal(managerClientResponse.status(), 201)
-      const managerClient = (await managerClientResponse.json()).data
-      await managerClientForm.waitFor({ state: 'hidden' })
-      await managerPicker.waitFor({ state: 'hidden' })
-      await managerDialog.getByRole('textbox', { name: /^Суть обращения/ }).fill('Заявка менеджера с ограниченной должностью')
-      const [managerLeadResponse] = await Promise.all([
-        managerPage.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/orders' && response.request().method() === 'POST'),
-        managerDialog.getByRole('button', { name: 'Сохранить заявку', exact: true }).click(),
-      ])
-      assert.equal(managerLeadResponse.ok(), true)
-      const managerLead = (await managerLeadResponse.json()).data
-      const storedManagerLead = await connection.db.collection('orders').findOne({ _id: new Types.ObjectId(managerLead._id), tenantId: company._id })
-      assert.equal(String(storedManagerLead.clientId), managerClient._id)
-      assert.equal(storedManagerLead.eventDate, null)
-      console.log('PASS browser: non-owner intake manager can select, create and save an undated client lead')
+      await connection.db.collection('roles').insertOne({
+        _id: managerPositionId, tenantId: company._id, title: 'Приём заявок',
+        baseRole: 'admin', systemKey: null, active: true, revision: 0,
+        permissions: intakePermissions,
+        orderScope: { includeUnlocated: true, assignedOnly: false, locationIds: [], stageIds: [], statuses: [] },
+      })
+      await connection.db.collection('staff').insertOne({
+        _id: managerStaffId, tenantId: company._id, authUserId: String(managerUserId),
+        firstName: 'Менеджер проверки', role: 'admin', status: 'active',
+        positionId: managerPositionId, locationIds: [],
+      })
+      const managerContext = await browser.newContext({
+        viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+        locale: 'ru-RU', timezoneId: 'Asia/Krasnoyarsk',
+      })
+      try {
+        const managerSession = Buffer.from(JSON.stringify({ uid: String(managerUserId), phone: '79990000097', iat: Date.now() })).toString('base64url')
+        await managerContext.addCookies([{
+          name: 'partycrm_session',
+          value: `${managerSession}.${createHmac('sha256', secret).update(managerSession).digest('base64url')}`,
+          url: origin,
+        }])
+        const managerPage = await managerContext.newPage()
+        activePage = managerPage
+        managerPage.setDefaultTimeout(12000)
+        managerPage.on('pageerror', (error) => errors.push(error.message))
+        const managerDialog = managerPage.getByRole('dialog', { name: 'Новая заявка', exact: true })
+        const managerPicker = managerPage.getByRole('dialog', { name: 'Выбор клиента', exact: true })
+        const managerClientForm = managerPage.getByRole('dialog', { name: 'Новый клиент', exact: true })
+        const managerClientTrigger = managerDialog.getByRole('button', { name: /^Основной клиент:/ })
+        const managerHeaders = { 'x-partycrm-company-id': String(company._id) }
+        const managerLookup = async (query) => {
+          await managerClientTrigger.click()
+          const [response] = await Promise.all([
+            managerPage.waitForResponse((candidate) => {
+              const url = new URL(candidate.url())
+              return url.pathname === clientOptionsPath && candidate.request().method() === 'GET' && url.searchParams.get('q') === query
+            }),
+            managerPicker.getByLabel('Поиск клиента', { exact: true }).fill(query),
+          ])
+          assert.equal(response.status(), 200)
+          return (await response.json()).data
+        }
+        const openManagerLead = async () => {
+          await managerPage.goto(`${origin}/company/work?companyId=${company._id}`, { waitUntil: 'domcontentloaded' })
+          await managerPage.getByRole('button', { name: '+ Заказ', exact: true }).click()
+          await managerDialog.waitFor()
+        }
+        await openManagerLead()
+        const boardColumns = managerPage.getByRole('region', {
+          name: 'Колонки доски заказов',
+          includeHidden: true,
+        })
+        await boardColumns.locator('header h2').last().waitFor()
+        await managerPage.waitForFunction(() =>
+          document.documentElement.scrollWidth === document.documentElement.clientWidth
+        )
+        assert.ok(await boardColumns.evaluate((element) => element.scrollWidth > element.clientWidth))
+        const managerMatches = await managerLookup(String(client.phone))
+        assert.ok(managerMatches.some((person) => String(person._id) === String(client._id)))
+        await managerPicker.getByRole('list', { name: 'Клиенты', exact: true }).getByRole('button', { name: client.firstName }).tap()
+        await managerPicker.waitFor({ state: 'hidden' })
+        assert.ok((await managerClientTrigger.textContent()).includes(client.firstName))
+        await managerClientTrigger.click()
+        await managerPicker.getByRole('button', { name: 'Новый клиент', exact: true }).click()
+        assert.equal(await managerClientForm.getByLabel('MAX — телефон или ссылка max.ru', { exact: true }).count(), 0)
+        const fullClientDenied = await managerPage.request.post(`${origin}/api/party/clients`, { headers: managerHeaders, data: { firstName: 'Недоступный клиент', max: 'https://max.ru/u/party-test' } })
+        assert.equal(fullClientDenied.status(), 403)
+        await managerClientForm.getByLabel('ФИО', { exact: true }).fill('Ролевой Клиент')
+        await managerClientForm.getByLabel('Телефон', { exact: true }).fill('9000000488')
+        const [managerClientResponse] = await Promise.all([
+          managerPage.waitForResponse((response) => new URL(response.url()).pathname === clientOptionsPath && response.request().method() === 'POST'),
+          managerClientForm.getByRole('button', { name: 'Создать и выбрать', exact: true }).click(),
+        ])
+        assert.equal(managerClientResponse.status(), 201)
+        const managerClient = (await managerClientResponse.json()).data
+        await managerClientForm.waitFor({ state: 'hidden' })
+        await managerPicker.waitFor({ state: 'hidden' })
+        await managerDialog.getByRole('textbox', { name: /^Суть обращения/ }).fill('Заявка менеджера с ограниченной должностью')
+        const [managerLeadResponse] = await Promise.all([
+          managerPage.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/orders' && response.request().method() === 'POST'),
+          managerDialog.getByRole('button', { name: 'Сохранить как заявку', exact: true }).click(),
+        ])
+        assert.equal(managerLeadResponse.ok(), true)
+        const managerLead = (await managerLeadResponse.json()).data
+        const storedManagerLead = await connection.db.collection('orders').findOne({ _id: new Types.ObjectId(managerLead._id), tenantId: company._id })
+        assert.equal(String(storedManagerLead.clientId), managerClient._id)
+        assert.equal(storedManagerLead.eventDate, null)
+        console.log('PASS browser: non-owner intake manager can select, create and save an undated client lead')
 
-      await connection.db.collection('roles').updateOne({ _id: managerPositionId }, { $set: { permissions: { ...intakePermissions, 'orders.client.phone': 'hidden', 'clients.create': 'hidden' } }, $inc: { revision: 1 } })
-      await openManagerLead()
-      assert.equal(await managerDialog.getByRole('button', { name: 'Создать клиента', exact: true }).count(), 0)
-      const hiddenPhoneMatches = await managerLookup(managerClient.name)
-      assert.ok(hiddenPhoneMatches.some((person) => person._id === managerClient._id))
-      assert.ok(hiddenPhoneMatches.every((person) => person.phone === undefined && person.email === undefined))
-      assert.equal(await managerPicker.getByText('9000000488', { exact: false }).count(), 0)
-      assert.equal(await managerPicker.getByRole('button', { name: 'Создать клиента', exact: true }).count(), 0)
-      const createDenied = await managerPage.request.post(`${origin}${clientOptionsPath}`, { headers: managerHeaders, data: { firstName: 'Недоступный клиент' } })
-      assert.equal(createDenied.status(), 403)
-      console.log('PASS browser: phone and client-creation restrictions mask lookup data and reject direct creation')
+        await connection.db.collection('roles').updateOne({ _id: managerPositionId }, { $set: { permissions: { ...intakePermissions, 'orders.client.phone': 'hidden', 'clients.create': 'hidden' } }, $inc: { revision: 1 } })
+        await openManagerLead()
+        assert.equal(await managerDialog.getByRole('button', { name: 'Новый клиент', exact: true }).count(), 0)
+        const hiddenPhoneMatches = await managerLookup(managerClient.name)
+        assert.ok(hiddenPhoneMatches.some((person) => person._id === managerClient._id))
+        assert.ok(hiddenPhoneMatches.every((person) => person.phone === undefined && person.email === undefined))
+        assert.equal(await managerPicker.getByText('9000000488', { exact: false }).count(), 0)
+        assert.equal(await managerPicker.getByRole('button', { name: 'Новый клиент', exact: true }).count(), 0)
+        const createDenied = await managerPage.request.post(`${origin}${clientOptionsPath}`, { headers: managerHeaders, data: { firstName: 'Недоступный клиент' } })
+        assert.equal(createDenied.status(), 403)
+        console.log('PASS browser: phone and client-creation restrictions mask lookup data and reject direct creation')
 
-      await connection.db.collection('roles').updateOne({ _id: managerPositionId }, { $set: { permissions: { ...intakePermissions, 'orders.clientId': 'read' } }, $inc: { revision: 1 } })
-      await openManagerLead()
-      assert.equal(await managerClientTrigger.count(), 0)
-      assert.equal(await managerDialog.getByLabel('Поиск клиента', { exact: true }).count(), 0)
-      assert.equal(await managerDialog.getByRole('button', { name: 'Создать клиента', exact: true }).count(), 0)
-      const lookupDenied = await managerPage.request.get(`${origin}${clientOptionsPath}?q=${encodeURIComponent(managerClient.name)}`, { headers: managerHeaders })
-      assert.equal(lookupDenied.status(), 403)
-      await managerDialog.getByRole('textbox', { name: /^Суть обращения/ }).fill('Заявка без права менять клиента')
-      const [noteLeadResponse] = await Promise.all([
-        managerPage.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/orders' && response.request().method() === 'POST'),
-        managerDialog.getByRole('button', { name: 'Сохранить заявку', exact: true }).click(),
-      ])
-      assert.equal(noteLeadResponse.ok(), true)
-      const noteLead = (await noteLeadResponse.json()).data
-      const storedNoteLead = await connection.db.collection('orders').findOne({ _id: new Types.ObjectId(noteLead._id), tenantId: company._id })
-      assert.equal(storedNoteLead.clientId, null)
-      assert.equal(storedNoteLead.adminComment, 'Заявка без права менять клиента')
-      console.log('PASS browser: read-only client binding hides selection and preserves authorized note-only intake')
-    } finally {
-      await managerContext.close()
+        await connection.db.collection('roles').updateOne({ _id: managerPositionId }, { $set: { permissions: { ...intakePermissions, 'orders.clientId': 'read' } }, $inc: { revision: 1 } })
+        await openManagerLead()
+        assert.equal(await managerClientTrigger.count(), 0)
+        assert.equal(await managerDialog.getByLabel('Поиск клиента', { exact: true }).count(), 0)
+        assert.equal(await managerDialog.getByRole('button', { name: 'Новый клиент', exact: true }).count(), 0)
+        const lookupDenied = await managerPage.request.get(`${origin}${clientOptionsPath}?q=${encodeURIComponent(managerClient.name)}`, { headers: managerHeaders })
+        assert.equal(lookupDenied.status(), 403)
+        await managerDialog.getByRole('textbox', { name: /^Суть обращения/ }).fill('Заявка без права менять клиента')
+        const [noteLeadResponse] = await Promise.all([
+          managerPage.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/orders' && response.request().method() === 'POST'),
+          managerDialog.getByRole('button', { name: 'Сохранить как заявку', exact: true }).click(),
+        ])
+        assert.equal(noteLeadResponse.ok(), true)
+        const noteLead = (await noteLeadResponse.json()).data
+        const storedNoteLead = await connection.db.collection('orders').findOne({ _id: new Types.ObjectId(noteLead._id), tenantId: company._id })
+        assert.equal(storedNoteLead.clientId, null)
+        assert.equal(storedNoteLead.adminComment, 'Заявка без права менять клиента')
+        console.log('PASS browser: read-only client binding hides selection and preserves authorized note-only intake')
+      } finally {
+        await managerContext.close()
+      }
     }
+    await checkLimitedIntake()
 
     await context.close()
     assert.deepEqual(errors, [], 'Browser runtime errors')

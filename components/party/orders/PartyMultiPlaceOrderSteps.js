@@ -1,6 +1,11 @@
 'use client'
 
 import { useState } from 'react'
+import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
+import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
+import { faPlus } from '@fortawesome/free-solid-svg-icons/faPlus'
+import PartySelectWithAdd from '@components/party/inputs/PartySelectWithAdd'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 import { calculatePartyServiceConfiguration } from '@helpers/partyServiceConfiguration'
 import { isPartyServiceAvailable } from '@helpers/partyOrderBooking'
 import { emptyPartyOrderServiceParameters } from '@helpers/partyOrderServicePreview'
@@ -56,7 +61,7 @@ function LocationParameters({ preview, update, canEdit, canPrice, showErrors }) 
   })
 }
 
-export function PartyMultiPlaceSelection({ previews, locations, onAdd, onRemove, onUpdate, canEdit, canPrice, showErrors }) {
+export function PartyMultiPlaceSelection({ previews, locations, onAdd, onRemove, onUpdate, onCreateLocation, canEdit, canPrice, showErrors }) {
   const selectedLocations = new Set(previews.map(({ place }) => place.locationId).filter(Boolean))
   const canAdd = previews.length < 10 && selectedLocations.size === previews.length && locations.some((location) =>
     location.status !== 'archived' && location.bookingEnabled !== false && !selectedLocations.has(String(location._id)))
@@ -70,16 +75,14 @@ export function PartyMultiPlaceSelection({ previews, locations, onAdd, onRemove,
           <fieldset className={placeGroup} key={place.id}>
             <legend className="font-semibold text-slate-900 [overflow-wrap:anywhere]">{place.locationId ? title : `Место ${index + 1}`}</legend>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block min-w-0 text-sm">
-                {`Помещение ${index + 1}`}
-                <select className={`${input} cursor-pointer`} value={place.locationId} disabled={!canEdit}
-                  aria-invalid={showErrors && !place.locationId || undefined}
-                  onChange={(event) => onUpdate(place.id, { locationId: event.target.value, eventDate: '', rental: null, parameters: {} })}>
-                  <option value="">Выберите помещение</option>
-                  {place.locationId && !location && <option value={place.locationId}>{title}</option>}
-                  {roomNames.map((item) => <option key={String(item._id)} value={String(item._id)}>{item.title}</option>)}
-                </select>
-              </label>
+              <PartySelectWithAdd label={`Помещение ${index + 1}`} addLabel={`Новое помещение для места ${index + 1}`}
+                value={place.locationId} disabled={!canEdit} aria-invalid={showErrors && !place.locationId || undefined}
+                onChange={(event) => onUpdate(place.id, { locationId: event.target.value, eventDate: '', rental: null, parameters: {} })}
+                onAdd={onCreateLocation ? (event) => onCreateLocation(event, place.id) : undefined}>
+                <option value="">Выберите помещение</option>
+                {place.locationId && !location && <option value={place.locationId}>{title}</option>}
+                {roomNames.map((item) => <option key={String(item._id)} value={String(item._id)}>{item.title}</option>)}
+              </PartySelectWithAdd>
               <label className="block min-w-0 text-sm">
                 {`Число гостей — ${place.locationId ? title : `место ${index + 1}`}`}
                 <input className={input} type="number" min={1} max={Math.min(location?.capacity || 100000, 100000)} step={1}
@@ -115,8 +118,16 @@ export function PartyMultiPlaceServices({ previews, services, orderTypeId, updat
     const available = [...services.values()].filter((service) => !selected.has(String(service._id)) &&
       isPartyServiceAvailable(service, { orderTypeId, locationId: place.locationId, placeType: 'company_location' }))
     return (
-      <fieldset key={place.id} className={placeGroup}>
-        <legend className="font-semibold text-slate-900 [overflow-wrap:anywhere]">{title}</legend>
+      <section key={place.id} className={placeGroup} aria-label={`Услуги — ${title}`}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="min-w-0 font-semibold text-slate-900 [overflow-wrap:anywhere]">{title}</h3>
+          {canEdit && canManageCatalog && place.locationId && (
+            <button type="button" className={`${partyTheme.buttonPrimary} min-h-11 shrink-0 rounded-lg px-3 py-2 text-sm font-semibold`} aria-label={`Новая услуга — ${title}`} aria-haspopup="dialog"
+              onClick={(event) => onOpenService(place.id, null, event.currentTarget)}>
+              <FontAwesomeIcon icon={faPlus} className="mr-1.5" aria-hidden="true" />Новая услуга
+            </button>
+          )}
+        </div>
         {lines.length > 0 && <ul className="divide-y divide-slate-200" aria-label={`Услуги — ${title}`}>
           {lines.map(({ item, selection, service, configuration, parameters, error, unavailable, quantityInvalid }) => (
             <li key={selection.lineId} className="min-w-0 space-y-2 py-3">
@@ -126,7 +137,7 @@ export function PartyMultiPlaceServices({ previews, services, orderTypeId, updat
                   <p className="text-slate-600">{error ? 'Укажите параметры для расчёта' : `${Number(item.durationMinutes) || 0} мин за выполнение${canPrice ? ` · ${money(Number(item.unitPrice || 0) * 100)}` : ''}`}</p>
                 </div>
                 {canEdit && <div className="flex flex-wrap gap-2">
-                  {canManageCatalog && service && <button type="button" className={button} aria-label={`Редактировать услугу ${item.title}`} onClick={(event) => onOpenService(place.id, selection.serviceId, event.currentTarget)}>Редактировать</button>}
+                  {canManageCatalog && service && <button type="button" className={button} aria-label={`Редактировать услугу ${item.title}`} title="Редактировать услугу" aria-haspopup="dialog" onClick={(event) => onOpenService(place.id, selection.serviceId, event.currentTarget)}><FontAwesomeIcon icon={faPencilAlt} aria-hidden="true" /></button>}
                   <button type="button" className={button} aria-label={`Убрать услугу ${item.title}`} onClick={() => update(place.id, { serviceSelections: place.serviceSelections.filter(({ lineId }) => lineId !== selection.lineId) })}>Убрать</button>
                 </div>}
               </div>
@@ -151,12 +162,11 @@ export function PartyMultiPlaceServices({ previews, services, orderTypeId, updat
                 {available.map((item) => <option key={String(item._id)} value={String(item._id)}>{item.title}</option>)}
               </select>
             </label>}
-            {canManageCatalog && place.locationId && <button className={button} type="button" aria-label={`Создать услугу — ${title}`} onClick={(event) => onOpenService(place.id, null, event.currentTarget)}>Создать услугу</button>}
           </div>
         )}
         {lines.length === 0 && available.length === 0 && <p className="text-sm text-slate-600">Подходящих услуг для этого места нет.</p>}
         {duration > 0 && <p className="text-sm font-medium text-slate-800">Программа · {duration} мин</p>}
-      </fieldset>
+      </section>
     )
   })
 }
@@ -165,7 +175,8 @@ export function PartyMultiPlaceTime({ previews, companyId, orderId, timeZone, re
   const [openPlace, setOpenPlace] = useState(() => previews[0]?.place.id || '')
   const firstStart = previews[0]?.eventDate
   return previews.map((preview, index) => {
-    const { place, title, duration, rentalMinutes, dateEnd, timeError, serviceError } = preview
+    const { place, title, duration, rentalMinutes, dateEnd, timeError, shortRental, serviceError } = preview
+    const durationWarningId = `party-rental-duration-${place.id}`
     const chooseStart = (startsAt) => {
       const rental = partyOrderPlaceAt(startsAt, rentalMinutes)
       if (rental) onUpdate(place.id, { rental, eventDate: rental.startsAt, rentalMinutes })
@@ -178,7 +189,7 @@ export function PartyMultiPlaceTime({ previews, companyId, orderId, timeZone, re
           {place.rental ? `Аренда · ${dateText(place.rental.startsAt, timeZone)} — ${dateText(place.rental.endsAt, timeZone)}` : 'Время не выбрано'}
         </p>
         {duration > 0 && place.eventDate && <p className="text-sm text-slate-700">Программа · {dateText(place.eventDate, timeZone)} — {dateText(dateEnd, timeZone)}</p>}
-        {timeError && <p className="text-sm text-red-800">{timeError}</p>}
+        {timeError && !shortRental && <p className="text-sm text-red-800">{timeError}</p>}
         {canEdit && <div className="flex flex-wrap gap-2">
           <button className={button} type="button" aria-expanded={open} onClick={() => setOpenPlace(open ? '' : place.id)}>
             {open ? 'Свернуть календарь' : place.rental ? 'Изменить время' : 'Выбрать время'}
@@ -188,12 +199,16 @@ export function PartyMultiPlaceTime({ previews, companyId, orderId, timeZone, re
         {canEdit && open && <div className="min-w-0 space-y-3">
           <label className="block text-sm">
             Длительность аренды, минут
-            <input type="number" min={Math.max(duration, 1)} max={10080} step={1} className={input} value={place.rentalMinutes ?? rentalMinutes}
+            <input type="number" min={1} max={10080} step={1} className={input} value={place.rentalMinutes ?? rentalMinutes}
+              aria-describedby={shortRental ? durationWarningId : undefined}
               onChange={(event) => {
                 const minutes = event.target.value
                 const rental = partyOrderPlaceAt(place.rental?.startsAt, minutes)
                 onUpdate(place.id, { rentalMinutes: minutes, ...(rental ? { rental } : {}) })
               }} />
+            {shortRental && <span id={durationWarningId} role="status" className="mt-1 block text-sm text-amber-900">
+              Указано {rentalMinutes} мин. Для выбранных услуг нужно {duration} мин.
+            </span>}
           </label>
           <PartyOrderAvailabilityPicker
             key={place.locationId}
@@ -207,6 +222,7 @@ export function PartyMultiPlaceTime({ previews, companyId, orderId, timeZone, re
             timeZone={timeZone}
             disabled={Boolean(serviceError)}
             onSelect={(slot) => onUpdate(place.id, { rental: slot, eventDate: slot.startsAt, rentalMinutes })}
+            onSelectionUnavailable={() => onUpdate(place.id, { rental: null, eventDate: '', rentalMinutes })}
           />
           {place.rental && duration > 0 && <label className="block text-sm">
             Начало программы внутри аренды

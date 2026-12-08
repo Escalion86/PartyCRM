@@ -14,8 +14,9 @@ import {
 } from './partyOrderCalendarViewModel'
 import PartyRoleOrdersTimeGrid from './PartyRoleOrdersTimeGrid'
 
-const button =
-  'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 disabled:cursor-not-allowed disabled:opacity-50'
+const buttonBase =
+  'min-h-11 cursor-pointer rounded-lg border px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-not-allowed disabled:opacity-50'
+const button = `${buttonBase} border-sky-200 bg-white text-sky-800 hover:bg-sky-50`
 const time = (value) =>
   value.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
 const statusNames = {
@@ -160,7 +161,7 @@ export default function PartyRoleOrdersCalendar({
                 key={value}
                 type="button"
                 aria-pressed={view === value}
-                className={`${button} ${view === value ? 'border-sky-700 bg-sky-700 text-white' : 'bg-white'}`}
+                className={view === value ? `${buttonBase} border-transparent bg-sky-700 text-white hover:bg-sky-800` : button}
                 onClick={() => {
                   if (view === 'month' && value !== 'month' && activeDay)
                     changeMonth(activeDay.date)

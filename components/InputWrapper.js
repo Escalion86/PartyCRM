@@ -46,11 +46,11 @@ const InputWrapper = forwardRef(
     const borderColorClass = error
       ? 'border-danger'
       : isParty
-        ? 'border-sky-200'
+        ? 'border-slate-300'
         : 'border-input'
 
     const focusBorderClass = isParty
-      ? 'focus-within:border-sky-500 hover:border-sky-400 [&:not(:focus-within)]:hover:border-sky-300'
+      ? 'focus-within:border-sky-500 [&:not(:focus-within)]:hover:border-slate-400'
       : 'focus-within:border-general hover:border-general [&:not(:focus-within)]:hover:border-opacity-50'
 
     const labelColorClass = isParty

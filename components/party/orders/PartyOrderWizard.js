@@ -6,6 +6,7 @@ import { faCheck } from '@fortawesome/free-solid-svg-icons/faCheck'
 import { faPlus } from '@fortawesome/free-solid-svg-icons/faPlus'
 import { faPencilAlt } from '@fortawesome/free-solid-svg-icons/faPencilAlt'
 import Modal from '@components/Modal'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 import { apiJson } from '@helpers/apiClient'
 import { formatAddressPoolShort, normalizePartyPoolAddress } from '@helpers/addressPool'
 import { canPartyAccess, isPartyRestrictedManagementContext } from '@helpers/partyRolePermissions'
@@ -24,10 +25,12 @@ import usePartyUnsavedChanges, {
   requestPartyLeave,
 } from '@components/party/navigation/usePartyUnsavedChanges'
 import { PartyEventBriefEditor } from './PartyEventBrief'
-import { getPartyBriefAnswer, hasPartyBriefAnswer } from '@helpers/partyBriefTemplates'
+import { getPartyArchivedBriefAnswers, getPartyBriefAnswer, hasPartyBriefAnswer, PARTY_BRIEF_COMMENT_FIELD } from '@helpers/partyBriefTemplates'
 import PartyOrderClientPicker from './PartyOrderClientPicker'
 import PartyOrderTypeCreateModal from './PartyOrderTypeCreateModal'
 import PartyOrderAddressEditor from './PartyOrderAddressEditor'
+import PartyOrderLocationCreateModal from './PartyOrderLocationCreateModal'
+import PartySelectWithAdd from '@components/party/inputs/PartySelectWithAdd'
 import PartyOrderServiceModal from './PartyOrderServiceModal'
 import PartyOrderServiceParameters from './PartyOrderServiceParameters'
 import PartyOrderScheduleModal from './PartyOrderScheduleModal'
@@ -56,6 +59,7 @@ const input =
   'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 aria-invalid:border-red-700'
 const button =
   'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50'
+const primaryButton = `${partyTheme.buttonPrimary} min-h-11 cursor-pointer rounded-lg px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50`
 const editorButton =
   'min-h-11 cursor-pointer rounded-lg px-2 py-2 text-sm font-semibold text-sky-800 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50'
 const steps = ['Клиент', 'Тип', 'Место', 'Услуги', 'Время', 'Бриф', 'Финансы']
@@ -104,7 +108,6 @@ function Wizard({
   const canEditAddress = can('orders.customAddress', 'edit') || can('orders.clientAddress', 'edit')
   const canReadClient = can('orders.clientId')
   const canEditClient = can('orders.clientId', 'edit')
-  const canCaptureLead = !existing && (canEditClient || can('orders.adminComment', 'edit'))
   const timeZone = context.company?.settings?.timeZone || 'Asia/Krasnoyarsk'
   const [draft, setDraft] = useState(() => ({
     orderTypeId: order.orderTypeId ? String(order.orderTypeId) : '',
@@ -143,15 +146,16 @@ function Wizard({
   const [catalogChanges, setCatalogChanges] = useState({})
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [updatedLocations, setUpdatedLocations] = useState({})
+  const [locationEditor, setLocationEditor] = useState(null)
+  const [locationCompanySettings, setLocationCompanySettings] = useState(context.company?.settings)
   const [availabilityRefresh, setAvailabilityRefresh] = useState(0)
   const typeCreateTrigger = useRef(null)
   const typeCatalogRequest = useRef(null)
   const serviceEditorTrigger = useRef(null)
+  const locationEditorTrigger = useRef(null)
   const scheduleTrigger = useRef(null)
   const orderTypes = orderTypeCatalog ?? options.orderTypes ?? []
-  const firstBookingStep = canReadClient && !draft.clientId ? STEP.client : STEP.type
-  const requestedStep = existing ? initialStep : canCaptureLead ? STEP.lead : firstBookingStep
-  const startStep = requestedStep === STEP.client && !canReadClient ? STEP.type : requestedStep
+  const startStep = existing ? Math.max(STEP.client, initialStep) : STEP.client
   const [step, setStep] = useState(startStep)
   const [reachedStep, setReachedStep] = useState(startStep)
   const [clientForm, setClientForm] = useState(null)
@@ -243,7 +247,6 @@ function Wizard({
   const recovery = usePartyOrderWizardDraft(draftScope, snapshot, dirty || busy || unresolved)
   const canPrice = can('finance.clientAmount')
   const disabled = busy || unresolved || !recovery.ready || Boolean(recovery.recovery)
-  const leadMode = step === STEP.lead
   const errorId = 'party-order-wizard-field-error'
   useEffect(() => {
     if (previousStep.current !== step) {
@@ -285,8 +288,8 @@ function Wizard({
     setStep(index)
     setReachedStep((previous) => Math.max(previous, index))
   }
-  const startBooking = () => {
-    if (reachedStep === STEP.lead) {
+  const advanceFromClient = () => {
+    if (!existing && reachedStep === STEP.client) {
       const activeTypes = orderTypes.filter((type) => type.active !== false)
       const availableLocations = options.locations.filter(
         (location) => location.status === 'active' && location.bookingEnabled !== false
@@ -301,23 +304,20 @@ function Wizard({
         ...defaultPlace,
       }))
     }
-    navigateTo(firstBookingStep)
+    navigateTo(STEP.type)
   }
   const restore = () => {
     const saved = recovery.recovery
     setDraft(saved.draft)
     setBriefValidation(null)
-    let restoredStep = saved.step
-    if (restoredStep === STEP.client && !canReadClient) {
-      restoredStep = saved.reachedStep >= STEP.brief ? STEP.brief : STEP.type
-    }
+    const restoredStep = Math.max(STEP.client, saved.step)
     setStep(restoredStep)
     setReachedStep(Math.max(restoredStep, saved.reachedStep))
     setRentalMinutes(saved.rentalMinutes)
     setInitialPayment(saved.initialPayment)
     setExpectations(saved.expectations)
     setClientForm(saved.clientForm || null)
-    setClientPickerOpen(Boolean(saved.clientForm?.open && !saved.attempt && !saved.unresolved && [STEP.lead, STEP.client].includes(restoredStep)))
+    setClientPickerOpen(Boolean(saved.clientForm?.open && !saved.attempt && !saved.unresolved && restoredStep === STEP.client))
     setCreatedClients(saved.createdClients || [])
     setClientFormVersion((previous) => previous + 1)
     attempt.current = saved.attempt || null
@@ -325,15 +325,15 @@ function Wizard({
     recovery.accept()
   }
   const location = updatedLocations[draft.locationId] || options.locations.find((item) => String(item._id) === draft.locationId)
-  const locations = options.locations.map((item) => updatedLocations[String(item._id)] || item)
+  const locations = Array.from(new Map([
+    ...options.locations.map((item) => [String(item._id), item]),
+    ...Object.entries(updatedLocations),
+  ]).values())
   const requiresPlaceEditor = !multiPlace && draft.placeType === 'company_location' && (location?.rentalConfiguration?.hourlyRate || location?.rentalConfiguration?.extras) &&
     (!existing || String(order.locationId) !== draft.locationId)
-  const clients = [
-    ...options.clients,
-    ...createdClients.filter(
-      (person) => !options.clients.some((item) => item._id === person._id)
-    ),
-  ]
+  const clients = Array.from(new Map(
+    [...options.clients, ...createdClients].map((person) => [String(person._id), person])
+  ).values())
   const servicesById = useMemo(
     () =>
       new Map(
@@ -372,6 +372,7 @@ function Wizard({
     ? 'В заказе может быть до 100 позиций услуг.'
     : placePreviews.find(({ serviceError }) => serviceError)?.serviceError)
   const multiTimeError = canEditPlaces && placePreviews.find(({ timeError }) => timeError)?.timeError
+  const multiStepTimeError = canEditPlaces && placePreviews.find(({ timeError, shortRental }) => timeError && !shortRental)?.timeError
   const untimedPlace = canEditPlaces && placePreviews.find(({ timed }) => !timed)
   const configurationError = multiPlace ? multiServiceError || '' : invalidService
     ? invalidService.configuration
@@ -451,9 +452,9 @@ function Wizard({
     serviceSelections: previous.serviceSelections.map((item) => ({ ...item, lineId: crypto.randomUUID() })),
     ...overrides,
   })
-  function singleLocationPatch(previous, id) {
+  function singleLocationPatch(previous, id, createdLocation) {
     const locationId = String(id)
-    const configured = options.locations.find((item) => String(item._id) === locationId)?.rentalConfiguration
+    const configured = (createdLocation || updatedLocations[locationId] || options.locations.find((item) => String(item._id) === locationId))?.rentalConfiguration
     return {
       locationId, eventDate: '', rental: null,
       ...(canEditPlaces && (configured?.hourlyRate || configured?.extras) ? {
@@ -464,6 +465,28 @@ function Wizard({
   const updatePlace = (id, patch) => edit((previous) => ({
     places: previous.places.map((place) => place.id === id ? { ...place, ...patch } : place),
   }))
+  const openLocationEditor = (event, placeId = null) => {
+    locationEditorTrigger.current = event.currentTarget
+    setLocationEditor({ placeId })
+  }
+  const closeLocationEditor = () => {
+    setLocationEditor(null)
+    requestAnimationFrame(() => {
+      const trigger = locationEditorTrigger.current
+      if (trigger?.isConnected) trigger.focus()
+      else stepHeading.current?.focus()
+    })
+  }
+  const applyCreatedLocation = (createdLocation) => {
+    const locationId = String(createdLocation._id)
+    setUpdatedLocations((previous) => ({ ...previous, [locationId]: createdLocation }))
+    if (locationEditor.placeId) {
+      updatePlace(locationEditor.placeId, { locationId, eventDate: '', rental: null, parameters: {} })
+    } else {
+      edit((previous) => singleLocationPatch(previous, locationId, createdLocation))
+    }
+    closeLocationEditor()
+  }
   const addPlace = () => {
     const nextPlace = makePlace()
     const places = draft.places || [primaryPlace(draft)]
@@ -521,19 +544,31 @@ function Wizard({
     service.configuration ? 'Настраиваемая услуга' : `${service.duration || 0} мин${canPrice ? ` · ${money(service.price)}` : ''}`
   const changeType = async (orderTypeId) => {
     if (childDirty) { setError('Сначала сохраните или отмените новый контакт.'); return }
+    if (!canEditBrief) {
+      edit({ orderTypeId })
+      return
+    }
     const archivedAnswers = [...(draft.eventBrief.archivedAnswers || [])]
-    if (draft.orderTypeId && Object.values(draft.eventBrief.customAnswers || {}).some(hasPartyBriefAnswer)) {
+    const commentId = PARTY_BRIEF_COMMENT_FIELD.id
+    const comment = draft.eventBrief.customAnswers?.[commentId]
+    if (Object.entries(draft.eventBrief).some(([key, value]) => key !== 'templateSnapshot' && key !== 'archivedAnswers' && hasPartyBriefAnswer(value))) {
       setBusy(true)
       try {
-        const result = await apiJson(`/api/party/brief-template?orderTypeId=${draft.orderTypeId}`, { headers: { 'x-partycrm-company-id': companyId }, cache: 'no-store' })
-        for (const field of [...(result.data.fields || []), ...(result.data.retiredFields || [])]) {
-          const value = getPartyBriefAnswer(draft.eventBrief, field)
+        const params = new URLSearchParams({ bookingDraft: '1', orderTypeId: draft.orderTypeId })
+        if (order._id) params.set('orderId', order._id)
+        const result = await apiJson(`/api/party/brief-template?${params}`, { headers: { 'x-partycrm-company-id': companyId }, cache: 'no-store' })
+        const previousAnswers = [
+          ...result.data.fields.map((field) => ({ field, value: getPartyBriefAnswer(draft.eventBrief, field) })),
+          ...getPartyArchivedBriefAnswers(draft.eventBrief, result.data),
+        ]
+        for (const { field, value } of previousAnswers) {
+          if (field.id === commentId) continue
           if (hasPartyBriefAnswer(value) && !archivedAnswers.some((answer) => answer.field?.id === field.id && JSON.stringify(answer.value) === JSON.stringify(value))) archivedAnswers.push({ field, value })
         }
       } catch (cause) { setError(cause.message || 'Не удалось сохранить историю брифа'); return }
       finally { setBusy(false) }
     }
-    edit({ orderTypeId, eventBrief: { customAnswers: {}, archivedAnswers } })
+    edit({ orderTypeId, eventBrief: { customAnswers: comment === undefined ? {} : { [commentId]: comment }, archivedAnswers } })
   }
   const closeTypeCreate = () => {
     setTypeCreateOpen(false)
@@ -564,23 +599,16 @@ function Wizard({
     setCatalogChanges((previous) => ({ ...previous, [serviceId]: service }))
     if (serviceEditor?.placeId) {
       const place = draft.places.find((item) => item.id === serviceEditor.placeId)
-      if (created && place && isPartyServiceAvailable(service, { orderTypeId: draft.orderTypeId, placeType: 'company_location', locationId: place.locationId })) {
+      if (created && place) {
         updatePlace(place.id, { serviceSelections: [...place.serviceSelections, { ...addServiceSelection(service), lineId: crypto.randomUUID() }] })
-      } else if (created) setError('Услуга сохранена. Проверьте её доступность для выбранного места.')
+      }
       closeServiceEditor()
       return
     }
-    if (!created || isPartyServiceAvailable(service, draft)) {
-      const selections = created && !draft.serviceSelections.some((item) => item.serviceId === serviceId)
-        ? [...draft.serviceSelections, addServiceSelection(service)]
-        : !service.configuration && !priorItems.get(serviceId)?.serviceConfiguration
-          ? draft.serviceSelections.map((item) => item.serviceId === serviceId
-            ? { serviceId: item.serviceId, quantity: item.quantity } : item)
-          : draft.serviceSelections
-      selectServices(selections, service)
-    } else {
-      setError('Услуга сохранена. Проверьте её доступность для выбранного типа заказа и места.')
-    }
+    const selections = created && !draft.serviceSelections.some((item) => item.serviceId === serviceId)
+      ? [...draft.serviceSelections, addServiceSelection(service)]
+      : draft.serviceSelections
+    selectServices(selections, service)
     closeServiceEditor(created && service.configuration ? serviceId : null)
   }
   const closeSchedule = () => {
@@ -600,6 +628,8 @@ function Wizard({
       +new Date(dateEnd) > +new Date(draft.rental.endsAt))
       ? 'Аренда должна полностью вмещать программу. Увеличьте время аренды или измените начало программы.'
       : ''
+  const validRentalMinutes = Number.isSafeInteger(Number(rentalMinutes)) && Number(rentalMinutes) >= 1 && Number(rentalMinutes) <= 10080
+  const shortRental = draft.placeType === 'company_location' && validRentalMinutes && Number(rentalMinutes) < duration
   const durationError = programTooLong
     ? 'Сократите программу до семи дней.'
     : draft.placeType === 'client_address' && !duration
@@ -627,8 +657,9 @@ function Wizard({
         if (multiPlace) return configurationError
         return configurationError || (incompatible.length ? 'Уберите несовместимые услуги или измените тип и место.' : durationError)
       case STEP.time:
-        if (multiPlace) return multiTimeError || (untimedPlace ? `Выберите время места «${untimedPlace.title}».` : '')
-        return durationError || timeError || (draft.eventDate ? '' : 'Выберите свободное время.')
+        if (multiPlace) return multiStepTimeError || (untimedPlace ? `Выберите время места «${untimedPlace.title}».` : '')
+        if (draft.placeType === 'company_location' && !validRentalMinutes) return 'Укажите длительность аренды от 1 минуты до 7 дней.'
+        return durationError || (!shortRental ? timeError : '') || (draft.eventDate ? '' : 'Выберите свободное время.')
       case STEP.brief:
         return briefError
       default:
@@ -648,6 +679,7 @@ function Wizard({
   const close = () => leaveWizard(onClose, 'close-order-wizard')
   const save = async (complete) => {
     if (saving.current || childDirty) return
+    const quickSave = !existing && step === STEP.client && !complete
     const writePlaces = multiPlace && canEditPlaces && (!existing || order.bookingVersion !== 2 ||
       String(order.orderTypeId || '') !== draft.orderTypeId || JSON.stringify(draft.places) !== initialPlaces.current)
     if (!unresolved && writePlaces && (placeError || multiTimeError)) {
@@ -658,16 +690,16 @@ function Wizard({
       reportValidation(STEP.place, stepError(STEP.place))
       return
     }
-    if (!unresolved && (multiPlace ? writePlaces && configurationError : configurationError || (programTooLong && !leadMode))) {
+    if (!unresolved && (multiPlace ? writePlaces && configurationError : configurationError || programTooLong)) {
       reportValidation(STEP.services, configurationError || durationError)
       return
     }
-    if (!unresolved && !multiPlace && !leadMode && draft.eventDate && timeError) {
+    if (!unresolved && !multiPlace && draft.eventDate && timeError) {
       reportValidation(STEP.time, timeError)
       return
     }
-    if (!unresolved && leadMode && !draft.clientId && !draft.adminComment?.trim()) {
-      reportValidation(STEP.lead, 'Выберите клиента, создайте нового или запишите суть обращения.')
+    if (!unresolved && quickSave && !draft.clientId && !draft.adminComment?.trim()) {
+      reportValidation(STEP.client, 'Выберите клиента, создайте нового или запишите суть обращения.')
       return
     }
     if (!unresolved && complete) {
@@ -799,7 +831,7 @@ function Wizard({
       )
       onDirtyChange?.(false)
       recovery.clear()
-      const handleSaved = leadMode && onQuickLeadSaved ? onQuickLeadSaved : onSaved
+      const handleSaved = quickSave && onQuickLeadSaved ? onQuickLeadSaved : onSaved
       handleSaved?.(result.data, result.accessChanged || !result.data)
     } catch (cause) {
       if (
@@ -827,7 +859,7 @@ function Wizard({
       setBusy(false)
     }
   }
-  const clientPickerVisible = clientPickerOpen && canReadClient && canEditClient && (leadMode || step === STEP.client)
+  const clientPickerVisible = clientPickerOpen && canReadClient && canEditClient && step === STEP.client
   const clientFields = canReadClient ? (
     <PartyOrderClientPicker
       key={clientFormVersion}
@@ -840,7 +872,7 @@ function Wizard({
       showCreateAction
       disabled={disabled}
       open={clientPickerVisible}
-      fieldError={fieldError(leadMode ? STEP.lead : STEP.client)}
+      fieldError={fieldError(STEP.client)}
       initialForm={clientForm}
       onFormStateChange={setClientForm}
       onDirtyChange={childChanged}
@@ -851,14 +883,14 @@ function Wizard({
       }}
       onChoose={(person) => {
         const clientId = person ? String(person._id) : ''
-        if (person && !clients.some((item) => String(item._id) === clientId)) {
-          setCreatedClients((previous) => [...previous, person])
+        if (person) {
+          setCreatedClients((previous) => [...previous.filter((item) => String(item._id) !== clientId), person])
         }
         edit({ clientId })
       }}
     />
   ) : null
-  const title = existing ? 'Параметры заказа' : leadMode ? 'Новая заявка' : 'Бронирование'
+  const title = existing ? 'Параметры заказа' : 'Новая заявка'
   const footer = (
     <div className="w-full space-y-3">
       {error && validationStep !== step ? (
@@ -872,7 +904,6 @@ function Wizard({
         </p>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {!leadMode && (
           <div className="flex flex-wrap gap-2">
             {existing && onShowDetails && (
               <button
@@ -897,17 +928,16 @@ function Wizard({
             <button
               type="button"
               className={button}
-              disabled={disabled || childDirty || step === (canCaptureLead ? STEP.lead : STEP.client)}
+              disabled={disabled || childDirty || step === STEP.client}
               onClick={() => navigateTo(step - 1)}
             >
               Назад
             </button>
           </div>
-        )}
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            className={`${button} ${leadMode ? 'bg-sky-700 !text-white hover:bg-sky-800' : ''}`}
+            className={button}
             disabled={busy || childDirty || !recovery.ready || Boolean(recovery.recovery)}
             onClick={() => save(false)}
           >
@@ -917,26 +947,18 @@ function Wizard({
                 ? 'Сохранение…'
                 : existing
                 ? 'Сохранить изменения'
-                : leadMode ? 'Сохранить заявку' : 'Сохранить как заявку'}
+                : 'Сохранить как заявку'}
           </button>
-          {leadMode ? (
+          {step < STEP.finance ? (
             <button
               type="button"
-              className={button}
-              disabled={disabled || childDirty || (!orderTypes.length && !canCreateOrderType)}
-              onClick={startBooking}
-            >
-              Оформить бронирование
-            </button>
-          ) : step < STEP.finance ? (
-            <button
-              type="button"
-              className={`${button} bg-sky-700 !text-white hover:bg-sky-800`}
+              className={primaryButton}
               disabled={disabled || childDirty || (step === STEP.type && !orderTypes.length)}
               onClick={() => {
                 const message = stepError(step)
                 if (step > STEP.services && configurationError) reportValidation(STEP.services, configurationError)
                 else if (message) reportValidation(step, message)
+                else if (step === STEP.client) advanceFromClient()
                 else navigateTo(step + 1)
               }}
             >
@@ -945,7 +967,7 @@ function Wizard({
           ) : (
             <button
               type="button"
-              className={`${button} bg-sky-700 !text-white hover:bg-sky-800`}
+              className={primaryButton}
               disabled={disabled || childDirty}
               onClick={() => save(true)}
             >
@@ -958,7 +980,7 @@ function Wizard({
           )}
         </div>
       </div>
-      {!existing && !leadMode && !unresolved && (
+      {!existing && !unresolved && (
         <p className="text-xs text-slate-700">
           Чтобы записать заявку в CRM, заполните обязательные параметры выбранных мест и услуг и проверьте указанное время.
           {recovery.storageState === 'saved' && ' Пока черновик сохранён только в этой вкладке.'}
@@ -980,7 +1002,7 @@ function Wizard({
       title={title}
       tone="party"
       size="full"
-      inactive={clientPickerVisible || typeCreateOpen || Boolean(serviceEditor) || scheduleOpen}
+      inactive={clientPickerVisible || typeCreateOpen || Boolean(serviceEditor) || Boolean(locationEditor) || scheduleOpen}
       onClose={close}
       disableBackdropClick={busy}
       initialFocusRef={existing ? stepHeading : undefined}
@@ -996,7 +1018,7 @@ function Wizard({
             </div>
           </section>
         ) : null}
-        {leadMode ? null : <ol
+        <ol
           ref={stepProgress}
           className="flex min-w-0 gap-1 overflow-x-auto px-1 pb-1"
           aria-label="Шаги оформления заказа"
@@ -1017,17 +1039,22 @@ function Wizard({
               </button>
             </li>
           ))}
-        </ol>}
-        <h2 ref={stepHeading} tabIndex={-1} className="text-xl font-semibold text-slate-950 outline-none">{leadMode ? 'Клиент и обращение' : steps[step]}</h2>
+        </ol>
+        <div className="flex items-center justify-between gap-2">
+          <h2 ref={stepHeading} tabIndex={-1} className="min-w-0 text-xl font-semibold text-slate-950 outline-none">{steps[step]}</h2>
+          {step === STEP.services && !multiPlace && canManageCatalog && canEditServices && (
+            <button type="button" className={`${primaryButton} shrink-0`} aria-haspopup="dialog" disabled={disabled}
+              onClick={(event) => openServiceEditor('', event.currentTarget)}>
+              <FontAwesomeIcon icon={faPlus} className="mr-1.5" aria-hidden="true" />Новая услуга
+            </button>
+          )}
+        </div>
         {validationStep === step && error ? <p id={errorId} role="alert" className="text-sm text-red-800">{error}</p> : null}
         <fieldset ref={stepSection} disabled={disabled} className="min-w-0 space-y-4" aria-describedby={validationStep === step && error ? errorId : undefined}>
-          {leadMode ? (
+          {step === STEP.client ? (
             <>
-              {canReadClient && canEditClient && can('orders.adminComment', 'edit') && (
-                <p className="text-sm text-slate-600">Для заявки достаточно выбрать клиента или записать суть обращения.</p>
-              )}
-              {clientFields}
-              {can('orders.adminComment', 'edit') ? (
+              {clientFields || <p className="text-sm text-slate-600">Выбор клиента недоступен вашей должности.</p>}
+              {!existing && can('orders.adminComment', 'edit') ? (
                 <label className="block text-sm">
                   Суть обращения
                   <textarea
@@ -1035,21 +1062,18 @@ function Wizard({
                     rows={3}
                     maxLength={2000}
                     value={draft.adminComment}
-                    {...fieldError(STEP.lead)}
+                    {...fieldError(STEP.client)}
                     onChange={(event) => edit({ adminComment: event.target.value })}
                   />
                   <span className="mt-1 block text-xs text-slate-600">Внутренняя заметка менеджера.</span>
                 </label>
               ) : null}
-              {!orderTypes.length && (
+              {!orderTypes.length && !existing && (
                 <p className="text-sm text-slate-600">
                   {canCreateOrderType ? 'Первый тип заказа можно добавить на шаге «Тип».' : 'Для бронирования попросите владельца или администратора добавить тип заказа.'}
                 </p>
               )}
             </>
-          ) : null}
-          {step === STEP.client ? (
-            clientFields || <p className="text-sm text-slate-600">Выбор клиента недоступен вашей должности.</p>
           ) : null}
           {step === STEP.type ? (
             <>
@@ -1104,6 +1128,7 @@ function Wizard({
           ) : null}
           {step === STEP.place && multiPlace ? (
             <PartyMultiPlaceSelection previews={placePreviews} locations={locations} onAdd={addPlace} onRemove={removePlace} onUpdate={updatePlace}
+              onCreateLocation={canManageCatalog && can('orders.locationId', 'edit') ? openLocationEditor : undefined}
               canEdit={canEditPlaces && !disabled} canPrice={canPrice} showErrors={validationStep === STEP.place} />
           ) : null}
           {step === STEP.place && !multiPlace ? (
@@ -1129,24 +1154,15 @@ function Wizard({
               </label>
               {draft.placeType === 'company_location' ? (
                 <div className="space-y-3">
-                <label className="block text-sm">
-                  Помещение
-                  <select
-                    aria-label="Помещение"
-                  {...fieldError(STEP.place)}
-                    className={`${input} cursor-pointer`}
-                    value={draft.locationId}
-                    disabled={!can('orders.locationId', 'edit')}
-                    onChange={(event) => edit(singleLocationPatch(draft, event.target.value))}
-                  >
-                    <option value="">Выберите помещение</option>
-                    {options.locations.map((item) => (
-                      <option key={String(item._id)} value={String(item._id)}>
-                        {item.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <PartySelectWithAdd label="Помещение" addLabel="Новое помещение"
+                  {...fieldError(STEP.place)} value={draft.locationId} disabled={!can('orders.locationId', 'edit')}
+                  onChange={(event) => edit(singleLocationPatch(draft, event.target.value))}
+                  onAdd={canManageCatalog ? openLocationEditor : undefined}>
+                  <option value="">Выберите помещение</option>
+                  {locations.map((item) => (
+                    <option key={String(item._id)} value={String(item._id)}>{item.title}</option>
+                  ))}
+                </PartySelectWithAdd>
                 {canEditPlaces && requiresPlaceEditor && <button className={button} type="button" onClick={openPlaceParameters}>Настроить аренду</button>}
                 {canEditPlaces && locations.some((item) => item.status !== 'archived' && item.bookingEnabled !== false && String(item._id) !== draft.locationId) && (
                   <button type="button" className={button} disabled={!draft.locationId} onClick={addPlace}>Добавить место</button>
@@ -1159,12 +1175,13 @@ function Wizard({
                   addressLine={draft.customAddress}
                   disabled={!canEditAddress}
                   canManage={canManageCatalog}
+                  canEditLine={can('orders.customAddress', 'edit')}
                   canEditDetails={can('orders.clientAddress', 'edit')}
-                  onChange={(update) => edit((previous) => {
+                  onChange={(update, addressLine) => edit((previous) => {
                     const clientAddress = update(previous.clientAddress)
                     const line = formatAddressPoolShort({ ...clientAddress, comment: '' })
                     const previousLine = formatAddressPoolShort({ ...previous.clientAddress, comment: '' })
-                    return { clientAddress, customAddress: line || (previousLine ? '' : previous.customAddress) }
+                    return { clientAddress, customAddress: addressLine ?? (line || (previousLine ? '' : previous.customAddress)) }
                   })}
                 />
               )}
@@ -1350,24 +1367,7 @@ function Wizard({
                   {servicePickerMessage}
                 </p>
               ) : null}
-              {canManageCatalog && canEditServices && (
-                <button type="button" className={`${button} inline-grid size-11 shrink-0 place-items-center`} aria-label="Создать услугу" title="Создать услугу" aria-haspopup="dialog"
-                  onClick={(event) => openServiceEditor('', event.currentTarget)}>
-                  <FontAwesomeIcon icon={faPlus} aria-hidden="true" />
-                </button>
-              )}
               </div>
-              {canManageCatalog && canEditServices && servicesById.size > 0 && (
-                <details className="text-sm">
-                  <summary className="min-h-11 cursor-pointer py-3 font-medium">Редактировать услугу из справочника</summary>
-                  <select aria-label="Услуга для редактирования" className={`${input} cursor-pointer`} value="" onChange={(event) => {
-                    if (event.target.value) openServiceEditor(event.target.value, event.currentTarget)
-                  }}>
-                    <option value="">Выберите услугу</option>
-                    {Array.from(servicesById.values()).map((service) => <option key={String(service._id)} value={String(service._id)}>{service.title}</option>)}
-                  </select>
-                </details>
-              )}
               <p className="text-sm font-semibold">
                 {invalidService ? 'Итог программы появится после заполнения параметров.' : (
                   <>
@@ -1396,15 +1396,16 @@ function Wizard({
                   Длительность аренды, минут
                   <input
                     type="number"
-                    min={Math.max(duration, 1)}
+                    min={1}
                     max={10080}
                     step={1}
                     className={input}
                     value={rentalMinutes}
+                    aria-describedby={shortRental ? `${errorId}-rental` : undefined}
                     onChange={(event) => {
                       const minutes = event.target.value
                       setRentalMinutes(minutes)
-                      if (draft.rental?.startsAt && Number(minutes) > 0)
+                      if (draft.rental?.startsAt && Number.isSafeInteger(Number(minutes)) && Number(minutes) >= 1 && Number(minutes) <= 10080)
                         edit({
                           rental: {
                             startsAt: draft.rental.startsAt,
@@ -1416,6 +1417,11 @@ function Wizard({
                         })
                     }}
                   />
+                  {shortRental && (
+                    <span id={`${errorId}-rental`} role="status" className="mt-1 block text-sm text-amber-900">
+                      Указано {rentalMinutes} мин. Для выбранных услуг нужно {duration} мин.
+                    </span>
+                  )}
                 </label>
               ) : (
                 <p className="text-sm">
@@ -1454,6 +1460,7 @@ function Wizard({
                       draft.placeType === 'company_location' ? slot : null,
                   })
                 }
+                onSelectionUnavailable={() => edit({ eventDate: '', rental: null })}
               />
               {draft.rental && duration > 0 ? (
                 <label className="block text-sm">
@@ -1492,7 +1499,7 @@ function Wizard({
                   ) : null}
                 </div>
               ) : null}
-              {timeError ? (
+              {timeError && !shortRental ? (
                 <p role="alert" className="text-sm text-red-800">
                   {timeError}
                 </p>
@@ -1506,7 +1513,10 @@ function Wizard({
               onChange={(eventBrief) => edit({ eventBrief })}
               companyId={companyId}
               orderId={order._id || ''}
+              orderStatus={order.status || 'draft'}
               orderTypeId={draft.orderTypeId}
+              orderTypeTitle={orderTypes.find(({ _id }) => String(_id) === draft.orderTypeId)?.title || order.orderTypeSnapshot}
+              serviceTitles={new Map(selectedServiceIds.map((id) => [id, servicesById.get(id)?.title]))}
               contactOptions={{ ...options, clients }}
               onContactDirtyChange={contactChanged}
               timeZone={timeZone}
@@ -1690,6 +1700,8 @@ function Wizard({
       </div>
       {typeCreateOpen && <PartyOrderTypeCreateModal companyId={companyId} onClose={closeTypeCreate} onCreated={applyCreatedOrderType} />}
       {serviceEditor && <PartyOrderServiceModal companyId={companyId} serviceId={serviceEditor.serviceId} onClose={closeServiceEditor} onSaved={applySavedService} />}
+      {locationEditor && <PartyOrderLocationCreateModal companyId={companyId} companySettings={locationCompanySettings}
+        onCompanySettingsChange={setLocationCompanySettings} onClose={closeLocationEditor} onCreated={applyCreatedLocation} />}
       {scheduleOpen && <PartyOrderScheduleModal companyId={companyId} location={location?.workingSchedule ? location : null} onClose={closeSchedule} onSaved={applySavedSchedule} />}
     </Modal>
   )

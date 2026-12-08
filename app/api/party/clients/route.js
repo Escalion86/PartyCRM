@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { normalizeMaxContactInput, isValidMaxContact } from '@helpers/maxContact'
+import { normalizePartyClientAddress } from '@helpers/addressPool'
 import { getPartyClientModel } from '@server/partyModels'
 import {
   getPartyRequestContext,
@@ -36,6 +37,7 @@ const normalizeClientPayload = (body) => ({
     typeof body.email === 'string' ? body.email.trim().toLowerCase() : '',
   leadSource: normalizeString(body.leadSource),
   town: normalizeString(body.town),
+  address: normalizePartyClientAddress(body.address),
   isLegalEntity: body.isLegalEntity === true,
   legalName: normalizeString(body.legalName),
   inn: normalizeString(body.inn),
@@ -105,10 +107,14 @@ export async function POST(req) {
   }
 
   const PartyClients = await getPartyClientModel()
-  const client = await PartyClients.create({
-    ...payload,
-    tenantId: context.tenantId,
-  })
-
-  return NextResponse.json({ success: true, data: client }, { status: 201 })
+  try {
+    const client = await PartyClients.create({
+      ...payload,
+      tenantId: context.tenantId,
+    })
+    return NextResponse.json({ success: true, data: client }, { status: 201 })
+  } catch (cause) {
+    if (cause.name === 'ValidationError') return partyError(400, 'partycrm_invalid_client', 'Проверьте поля клиента', 'validation')
+    return partyError(500, 'partycrm_client_create_failed', 'Не удалось создать клиента')
+  }
 }

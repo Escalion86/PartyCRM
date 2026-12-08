@@ -3,12 +3,13 @@
 import { useEffect, useState } from 'react'
 import { apiJson } from '@helpers/apiClient'
 import FieldHelp from '@components/FieldHelp'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
 
 const control =
   'min-h-11 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm'
-const button =
-  'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 disabled:opacity-50'
+const buttonSize = 'min-h-11 rounded-lg px-3 py-2 text-sm font-semibold'
+const button = `${buttonSize} ${partyTheme.buttonSecondary}`
 export default function CompanySettingsWorkflowContent({ activeCompanyId }) {
   const [workflow, setWorkflow] = useState(null)
   const [savedWorkflow, setSavedWorkflow] = useState('')
@@ -304,7 +305,7 @@ export default function CompanySettingsWorkflowContent({ activeCompanyId }) {
         </button>
         <button
           type="button"
-          className={`${button} bg-sky-600 text-white`}
+          className={`${buttonSize} ${partyTheme.buttonPrimary}`}
           disabled={busy}
           onClick={save}
         >

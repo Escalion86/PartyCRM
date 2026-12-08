@@ -5,6 +5,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { faCheck, faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
 import useCompanySettings from '../useCompanySettings'
 import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsavedChanges'
+import CompanySettingsOrderTypesContent from './CompanySettingsOrderTypesContent'
 
 const normalizeList = (items = []) =>
   Array.from(
@@ -118,6 +119,15 @@ function DictionarySection({
 }
 
 export default function CompanySettingsListsContent({ activeCompanyId }) {
+  return (
+    <div className="grid gap-4">
+      <CompanySettingsOrderTypesContent activeCompanyId={activeCompanyId} />
+      <CompanyOtherLists activeCompanyId={activeCompanyId} />
+    </div>
+  )
+}
+
+function CompanyOtherLists({ activeCompanyId }) {
   const { settings, loading, saving, error, savePatch } =
     useCompanySettings(activeCompanyId)
 
@@ -189,14 +199,12 @@ export default function CompanySettingsListsContent({ activeCompanyId }) {
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-sky-100 bg-sky-50 p-6 text-sm text-slate-500">
-        Загружаем списки компании...
-      </div>
+      <p role="status" className="p-3 text-sm text-slate-600">Загрузка списков компании…</p>
     )
   }
 
   return (
-    <div className="grid gap-4">
+    <>
       {error ? (
         <div className="border-danger/30 bg-danger/10 text-danger rounded-md border p-3 text-sm">
           {error}
@@ -298,18 +306,6 @@ export default function CompanySettingsListsContent({ activeCompanyId }) {
       </div>
 
       <DictionarySection
-        key={`orderTypes-${JSON.stringify(settings?.orderTypes ?? [])}`}
-        title="Типы заказов"
-        subtitle="Используется в редакторе заказа и заголовке карточки заказа"
-        emptyLabel="Типов заказов пока нет"
-        promptLabel="Новый тип заказа"
-        field="orderTypes"
-        items={settings?.orderTypes ?? []}
-        saving={saving}
-        savePatch={savePatch}
-      />
-
-      <DictionarySection
         key={`leadSources-${JSON.stringify(settings?.leadSources ?? [])}`}
         title="Источники заявок"
         subtitle="Используется в карточке клиента"
@@ -320,6 +316,6 @@ export default function CompanySettingsListsContent({ activeCompanyId }) {
         saving={saving}
         savePatch={savePatch}
       />
-    </div>
+    </>
   )
 }

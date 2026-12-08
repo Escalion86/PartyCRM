@@ -4,6 +4,7 @@ import { PartyOrderContactRolesEditor } from '@components/party/orders/PartyOrde
 
 import { useState, useCallback, useMemo, useEffect, useId, useLayoutEffect, useRef } from 'react'
 import PartyOrderWizard from '@components/party/orders/PartyOrderWizard'
+import PartyOrderTypeCreateModal from '@components/party/orders/PartyOrderTypeCreateModal'
 import PartyOrderPlacesRead from '@components/party/orders/PartyOrderPlacesRead'
 import { PARTY_ORDER_WIZARD_STEP as STEP } from '@helpers/partyOrderWizardSteps'
 import PartyOrderExtensions from '@components/party/orders/PartyOrderExtensions'
@@ -47,7 +48,6 @@ import {
   EMPTY_PARTY_SERVICE,
   EMPTY_LOCATION,
 } from '@helpers/partyHelpers'
-import { normalizeCompanyDictionary } from '@helpers/companySettings'
 import { isPartyCompanyModuleEnabled } from '@helpers/partyCompanyModules'
 import { getAdditionalEventsDisplayGroups } from '@helpers/additionalEvents'
 import {
@@ -158,6 +158,7 @@ export default function OrderModal({
   const [localFormVariant, setLocalFormVariant] = useState(null)
   const layoutSelectId = useId()
   const [canonicalTypes, setCanonicalTypes] = useState([])
+  const [typeCreateOpen, setTypeCreateOpen] = useState(false)
   useEffect(() => {
     if (!open || !activeCompanyId) return
     const controller = new AbortController()
@@ -299,43 +300,6 @@ export default function OrderModal({
       })
     },
     [setOrderDraft]
-  )
-
-  const handleCompanySettingsResponse = useCallback(
-    (payload = {}) => {
-      onCompanySettingsChange?.(payload?.settings ?? payload ?? {})
-    },
-    [onCompanySettingsChange]
-  )
-
-  const handleOrderTypeCreate = useCallback(
-    async (type) => {
-      if (!activeCompanyId) return
-
-      const normalizedType = String(type ?? '').trim()
-      if (!normalizedType) return
-
-      const nextOrderTypes = normalizeCompanyDictionary([
-        ...(Array.isArray(companySettings?.orderTypes)
-          ? companySettings.orderTypes
-          : []),
-        normalizedType,
-      ])
-
-      await apiJson('/api/party/order-types', {
-        method: 'POST',
-        headers: requestHeaders,
-        body: JSON.stringify({ title: normalizedType }),
-      })
-      setCanonicalTypes((previous) => [...new Set([...previous, normalizedType])])
-      handleCompanySettingsResponse({ ...companySettings, orderTypes: nextOrderTypes })
-    },
-    [
-      activeCompanyId,
-      companySettings,
-      handleCompanySettingsResponse,
-      requestHeaders,
-    ]
   )
 
   const closeClientModal = useCallback(() => {
@@ -832,7 +796,7 @@ export default function OrderModal({
       title={title}
       tone="party"
       size="full"
-      inactive={bookingOpen}
+      inactive={bookingOpen || typeCreateOpen}
       footer={footerContent}
     >
       {canChangeLayout && (
@@ -931,9 +895,9 @@ export default function OrderModal({
               <PartyOrderTypePicker
                 value={orderDraft.title || ''}
                 onChange={(val) => handleChange('title', val || '')}
-                orderTypes={normalizeCompanyDictionary([...(companySettings?.orderTypes || []), ...canonicalTypes])}
-                onCreateOrderType={handleOrderTypeCreate}
-                allowCreate={Boolean(activeCompanyId) && ![1, 2].includes(orderDraft.bookingVersion)}
+                orderTypes={canonicalTypes}
+                onCreateOrderType={() => setTypeCreateOpen(true)}
+                allowCreate={canManage && Boolean(activeCompanyId) && ![1, 2].includes(orderDraft.bookingVersion)}
                 disabled={[1, 2].includes(orderDraft.bookingVersion)}
               />
               {!multiPlaceOrder && <ServiceMultiSelect
@@ -1481,6 +1445,17 @@ export default function OrderModal({
         onCompanySettingsChange={onCompanySettingsChange}
       />
 
+      {typeCreateOpen && (
+        <PartyOrderTypeCreateModal
+          companyId={activeCompanyId}
+          onClose={() => setTypeCreateOpen(false)}
+          onCreated={({ title: typeTitle }) => {
+            setCanonicalTypes((previous) => [...new Set([...previous, typeTitle])])
+            handleChange('title', typeTitle)
+            setTypeCreateOpen(false)
+          }}
+        />
+      )}
       {bookingOpen ? <PartyOrderWizard companyId={activeCompanyId} order={orderDraft} initialStep={bookingStep} onClose={() => setBookingOpen(false)} onShowDetails={() => setBookingOpen(false)} onSaved={(next) => { setBookingOpen(false); onOrderApplied?.(next); onClose?.() }} /> : null}
       {editingAdditionalEvent !== null ? (
         <AdditionalEventEditModal

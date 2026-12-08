@@ -6,6 +6,7 @@ import usePartyUnsavedChanges from '@components/party/navigation/usePartyUnsaved
 import { canPartyAccess } from '@helpers/partyRolePermissions'
 import { normalizePhoneNumber } from '@helpers/phoneInput'
 import PhoneInput from '@components/PhoneInput'
+import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 import {
   formatPartyClientFullName,
   getPartyClientNameError,
@@ -66,7 +67,7 @@ export default function PartyRoleNewClient({
   const can = (resource) =>
     canPartyAccess(context, { resource, action: 'edit' })
   const button =
-    'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 disabled:opacity-50'
+    'min-h-11 cursor-pointer rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:opacity-50'
   if (!can('clients.create') || !can('orders.clientId')) return null
   const canEditName = can('orders.client.name')
   const canEditPhone = can('orders.client.phone')
@@ -141,7 +142,7 @@ export default function PartyRoleNewClient({
   )
   return (
     <div
-      className="space-y-3 rounded-lg border border-sky-200 bg-sky-50 p-3"
+      className="space-y-3"
       role="group"
       aria-label="Новый клиент"
     >
@@ -207,7 +208,7 @@ export default function PartyRoleNewClient({
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          className={`${button} border-sky-700 bg-sky-700 text-white hover:bg-sky-800`}
+          className={`${partyTheme.buttonPrimary} min-h-11 rounded-lg px-3 py-2 text-sm font-semibold`}
           disabled={busy || disabled}
           onClick={submit}
         >

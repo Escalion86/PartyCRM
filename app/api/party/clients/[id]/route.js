@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { normalizeMaxContactInput, isValidMaxContact } from '@helpers/maxContact'
+import { normalizePartyClientAddress } from '@helpers/addressPool'
 import { getPartyClientModel, getPartyOrderModel } from '@server/partyModels'
 import {
   getPartyClientDeleteRelations,
@@ -60,6 +61,11 @@ const pickClientPatch = (body) => {
   if (typeof body.email === 'string') patch.email = body.email.trim().toLowerCase()
   if (typeof body.leadSource === 'string') patch.leadSource = normalizeString(body.leadSource)
   if (typeof body.town === 'string') patch.town = normalizeString(body.town)
+  if (body.address && typeof body.address === 'object' && !Array.isArray(body.address)) {
+    for (const [field, value] of Object.entries(normalizePartyClientAddress(body.address))) {
+      if (typeof body.address[field] === 'string') patch[`address.${field}`] = value
+    }
+  }
   if (typeof body.isLegalEntity === 'boolean') patch.isLegalEntity = body.isLegalEntity
   if (typeof body.legalName === 'string') patch.legalName = normalizeString(body.legalName)
   if (typeof body.inn === 'string') patch.inn = normalizeString(body.inn)
@@ -158,11 +164,17 @@ export async function PATCH(req, { params }) {
   }
 
   const PartyClients = await getPartyClientModel()
-  const client = await PartyClients.findOneAndUpdate(
-    { _id: id, tenantId: context.tenantId },
-    { $set: patch },
-    { returnDocument: 'after' }
-  ).lean()
+  let client
+  try {
+    client = await PartyClients.findOneAndUpdate(
+      { _id: id, tenantId: context.tenantId },
+      { $set: patch },
+      { returnDocument: 'after', runValidators: true }
+    ).lean()
+  } catch (cause) {
+    if (cause.name === 'ValidationError') return partyError(400, 'partycrm_invalid_client', 'Проверьте поля клиента', 'validation')
+    return partyError(500, 'partycrm_client_update_failed', 'Не удалось сохранить клиента')
+  }
 
   if (!client) {
     return partyError(404, 'partycrm_client_not_found', 'Клиент не найден')
