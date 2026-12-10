@@ -60,6 +60,7 @@ export async function runPartyBookingBrowserTest({
     ? await seedMultiPlaceBrowserCheckout(connection, company._id)
     : null
   const wizardFollowupOnly = process.argv.includes('--wizard-followup-only')
+  const servicePackagesOnly = process.argv.includes('--service-packages-only')
   const { chromium } = await loadPlaywright()
   const port = await new Promise((resolve) => {
     const server = net.createServer().listen(0, '127.0.0.1', () => {
@@ -306,6 +307,73 @@ export async function runPartyBookingBrowserTest({
         assert.ok(bounds.x >= -1 && bounds.width <= width + 1)
         if (width === 390) assert.ok(bounds.height >= 840, 'Mobile dialog should fill screen')
       }
+    }
+    if (servicePackagesOnly) {
+      const tenantId = company._id
+      const title = 'Пакет игр для проверки'
+      const game = { _id: new Types.ObjectId(), tenantId, status: 'active', title: 'Игра на участников', duration: 30, configuration: { fields: [
+        { id: 'players', title: 'Участники игры', type: 'participantPricing', unit: 'чел.', required: true, min: 1, pricePerParticipant: 7000,
+          discountTiers: [{ min: 21, percent: 3 }, { min: 32, percent: 5 }] },
+      ] } }
+      const workshop = { _id: new Types.ObjectId(), tenantId, status: 'active', title: 'Мастер-класс', duration: 30, configuration: { fields: [
+        { id: 'kits', title: 'Наборы', type: 'number', unit: 'шт.', required: true, min: 1, max: 40, pricePerUnit: 100 },
+      ] } }
+      await connection.db.collection('services').insertMany([game, workshop])
+      const catalogResponse = await page.request.post(`${origin}/api/party/service-packages`, {
+        headers: { 'x-partycrm-company-id': String(tenantId) },
+        data: { title, variables: [{ id: 'guests', title: 'Количество гостей', min: 1 }], entries: [
+          { id: 'game', serviceId: String(game._id), bindings: [{ variableId: 'guests', fieldId: 'players' }] },
+          { id: 'workshop', serviceId: String(workshop._id), bindings: [{ variableId: 'guests', fieldId: 'kits' }] },
+        ] },
+      })
+      assert.equal(catalogResponse.status(), 201, await catalogResponse.text())
+      // Reload the wizard options so the services and package created above are included.
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await addOrder.click()
+      await selectExistingClient()
+      const next = () => dialog.getByRole('button', { name: 'Далее', exact: true }).click()
+      await next()
+      await dialog.getByLabel('Тип заказа', { exact: true }).selectOption(String(type._id))
+      await next()
+      await dialog.getByLabel('Помещение', { exact: true }).selectOption(String(location._id))
+      await next()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await dialog.getByRole('button', { name: 'Добавить пакет', exact: true }).click()
+      const picker = page.getByRole('dialog', { name: 'Добавить пакет', exact: true })
+      const guests = picker.getByRole('spinbutton', { name: 'Количество гостей', exact: true })
+      const applyPackage = picker.getByRole('button', { name: 'Добавить пакет', exact: true })
+      await guests.fill('45')
+      await picker.getByText(/Проверьте значение «Наборы»/).waitFor()
+      assert.equal(await applyPackage.isDisabled(), true)
+      await guests.fill('32')
+      await picker.getByText(/212\s*800\s*₽/).waitFor()
+      await picker.getByText(/216\s*000\s*₽/).waitFor()
+      assert.ok(await picker.evaluate((element) => element.scrollWidth <= element.clientWidth + 1))
+      await applyPackage.click()
+      await picker.waitFor({ state: 'hidden' })
+      await checkLayout()
+      const getLine = (serviceTitle) => dialog.getByRole('list', { name: `Услуги пакета «${title}»`, exact: true })
+        .getByRole('listitem').filter({ hasText: serviceTitle })
+      const kits = getLine(workshop.title)
+      await kits.getByRole('button', { name: 'Задать отдельно', exact: true }).click()
+      await kits.getByRole('spinbutton', { name: 'Наборы', exact: true }).fill('20')
+      await dialog.getByRole('spinbutton', { name: 'Количество гостей', exact: true }).fill('21')
+      await getLine(game.title).getByText(/142\s*590\s*₽/).first().waitFor()
+      const [savedResponse] = await Promise.all([
+        page.waitForResponse((response) => new URL(response.url()).pathname === '/api/party/orders' && response.request().method() === 'POST'),
+        dialog.getByRole('button', { name: 'Сохранить как заявку', exact: true }).click(),
+      ])
+      const saved = await savedResponse.json()
+      assert.ok(savedResponse.ok(), JSON.stringify(saved.error))
+      assert.equal(saved.data.contractAmount, 144590)
+      assert.equal(saved.data.servicePackages[0].values.guests, 21)
+      assert.deepEqual(saved.data.orderItems.map(({ serviceConfiguration }) => serviceConfiguration.parameters.values), [{ players: 21 }, { kits: 20 }])
+      await page.goto(`${origin}/company/work?companyId=${tenantId}&orderId=${saved.data._id}&mode=view`, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('dialog').getByText(title, { exact: true }).first().waitFor()
+      assert.deepEqual(errors, [], 'Browser runtime errors')
+      console.log('PASS browser: create a package, use one field across two services, calculate the discount, detach a field and reopen the saved order')
+      await context.close()
+      return
     }
     if (multiPlace) {
       const { roomA, roomB, activity } = multiPlace

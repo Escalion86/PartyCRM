@@ -199,11 +199,15 @@ const calculateLegacyConfiguration = (service, input = {}) => {
   return { parameters, unitPrice: total / 100, durationMinutes, details }
 }
 
-const fieldTypes = ['number', 'ranges', 'select', 'checkboxes']
+const fieldTypes = ['number', 'ranges', 'participantPricing', 'select', 'checkboxes']
 const rangeModes = ['base', 'adjustment']
 const fieldLimit = 60
 const unitsScale = 100
-const moneyScale = BigInt(unitsScale)
+const moneyScale = 10000n
+const moneyPerTick = moneyScale / BigInt(unitsScale)
+
+export const isPartyServiceBaseField = ({ type, mode }) =>
+  type === 'participantPricing' || (type === 'ranges' && mode === 'base')
 
 const numericUnits = (value, { title, allowDecimal }, minimum = 0, maximum = participantLimit, key) => {
   const number = decimal(value)
@@ -240,11 +244,33 @@ export const normalizePartyServiceRanges = (value, field) => {
   return tiers
 }
 
+const normalizeParticipantPricing = (value, field) => {
+  if (isBlank(value.pricePerParticipant)) invalid('Укажите цену за участника')
+  const discountTiers = list(value.discountTiers, 'Допустимо до 50 порогов скидки').map((tier) => {
+    if (!isRecord(tier)) invalid('Проверьте порог скидки')
+    const min = integer(tier.min, 1, participantLimit, 'Укажите целое число участников для порога скидки от 1 до 100 000')
+    const percent = numericUnits(tier.percent, { title: 'Скидка, %', allowDecimal: true }, 0, 100)
+    return { min, percent }
+  }).sort((left, right) => left.min - right.min)
+  if (discountTiers.some((tier, index) => tier.min === discountTiers[index - 1]?.min))
+    invalid('Для одного числа участников можно указать только один порог скидки')
+  return {
+    ...field,
+    required: true,
+    unit: 'чел.',
+    allowDecimal: false,
+    min: 1,
+    pricePerParticipant: price(value.pricePerParticipant),
+    discountTiers,
+  }
+}
+
 const normalizeField = (value, ids) => {
   const named = normalizeNamedEntry(value, ids)
   const { type } = value
   if (!fieldTypes.includes(type)) invalid(`Выберите тип параметра «${named.title}»`)
   const field = { ...named, type, required: value.required === true }
+  if (type === 'participantPricing') return normalizeParticipantPricing(value, field)
   if (type === 'select' || type === 'checkboxes') {
     const options = normalizePartyServiceOptions(value.options)
     if (!options.length) invalid(`Добавьте варианты в поле «${field.title}»`)
@@ -278,8 +304,8 @@ export const normalizePartyServiceConfiguration = (value) => {
   const ids = new Set()
   const fields = list(value.fields, 'Допустимо до 60 параметров услуги', fieldLimit)
     .map((field) => normalizeField(field, ids))
-  if (fields.filter(({ type, mode }) => type === 'ranges' && mode === 'base').length > 1)
-    invalid('Только один параметр с диапазонами может задавать базовую цену и длительность')
+  if (fields.filter(isPartyServiceBaseField).length > 1)
+    invalid('Только один параметр может задавать базовую стоимость услуги')
   return fields.length ? { fields } : null
 }
 
@@ -311,6 +337,7 @@ export const redactPartyServiceConfigurationPrices = (configuration) => {
   const fields = configuration.fields.map(({ id, title, type, required, unit, allowDecimal, min, max, durationPerUnit, mode, tiers, options }) => {
     const shared = { id, title, type, required }
     if (type === 'number') return { ...shared, unit, allowDecimal, min, max, durationPerUnit }
+    if (type === 'participantPricing') return { ...shared, unit, allowDecimal, min }
     if (type === 'ranges') return {
       ...shared, unit, allowDecimal, mode,
       tiers: tiers.map(({ min, max, includedUnits, durationMinutes }) => ({ min, max, includedUnits, durationMinutes })),
@@ -322,6 +349,24 @@ export const redactPartyServiceConfigurationPrices = (configuration) => {
 
 const amount = (value = 0) => BigInt(kopecks(value, { signed: true })) * moneyScale
 const asTicks = (value) => Math.round(value * unitsScale)
+const roundKopecks = (value) => Number((value + moneyScale / 2n) / moneyScale)
+
+const participantPrice = (field, count) => {
+  const discountPercent = field.discountTiers?.findLast(({ min }) => count >= min)?.percent ?? 0
+  const rateKopecks = kopecks(field.pricePerParticipant ?? 0)
+  const remaining = moneyScale - BigInt(asTicks(discountPercent))
+  const total = BigInt(rateKopecks) * BigInt(count) * remaining
+  return { discountPercent, rateKopecks, total }
+}
+
+export const previewPartyParticipantPricing = (field, input) => {
+  const count = decimal(input)
+  if (field.pricePerParticipant == null || !Number.isSafeInteger(count) || count < 1 || count > participantLimit)
+    return null
+  const { discountPercent, rateKopecks, total } = participantPrice(field, count)
+  if (total > BigInt(amountLimitKopecks) * moneyScale) return null
+  return { count, discountPercent, rate: rateKopecks / 100, total: roundKopecks(total) / 100 }
+}
 
 const selectionsForField = (field, value, key) => {
   if (field.type === 'select' && !hasValidId(value)) invalid(`Выберите вариант в поле «${field.title}»`, key)
@@ -368,8 +413,12 @@ const calculateFields = (service, input) => {
     const ticks = asTicks(number)
     captured.push([id, number])
     details.push(`${title}: ${number.toLocaleString('ru-RU')} ${field.unit}`)
+    if (type === 'participantPricing') {
+      basePrice = participantPrice(field, number).total
+      continue
+    }
     if (type === 'number') {
-      extraPrice += BigInt(ticks) * BigInt(kopecks(field.pricePerUnit ?? 0, { signed: true }))
+      extraPrice += BigInt(ticks) * BigInt(kopecks(field.pricePerUnit ?? 0, { signed: true })) * moneyPerTick
       extraDuration += ticks * (field.durationPerUnit ?? 0)
       continue
     }
@@ -382,7 +431,7 @@ const calculateFields = (service, input) => {
       : asTicks(tier.includedUnits)
     const chargedTicks = Math.max(0, ticks - included)
     let tierPrice = tier.price == null ? (replacesBase ? amount(service.price ?? 0) : 0n) : amount(tier.price)
-    tierPrice += BigInt(chargedTicks) * BigInt(kopecks(tier.pricePerUnit ?? 0, { signed: true }))
+    tierPrice += BigInt(chargedTicks) * BigInt(kopecks(tier.pricePerUnit ?? 0, { signed: true })) * moneyPerTick
     if (tier.maxPrice != null && tierPrice > amount(tier.maxPrice)) tierPrice = amount(tier.maxPrice)
     if (replacesBase) {
       basePrice = tierPrice
@@ -401,7 +450,7 @@ const calculateFields = (service, input) => {
     invalid('Выберите параметры, при которых длительность услуги составит от нуля до семи дней')
   return {
     parameters: { values: Object.fromEntries(captured) },
-    unitPrice: Number((total + moneyScale / 2n) / moneyScale) / 100,
+    unitPrice: roundKopecks(total) / 100,
     durationMinutes: Math.round(minutes / unitsScale),
     details,
   }

@@ -46,6 +46,14 @@ const serviceParameterTierSchema = new Schema(
   { _id: false }
 )
 
+const participantDiscountTierSchema = new Schema(
+  {
+    min: { type: Number, required: true },
+    percent: { type: Number, required: true },
+  },
+  { _id: false }
+)
+
 const serviceParameterSchema = new Schema(
   {
     id: { type: String, required: true },
@@ -53,7 +61,7 @@ const serviceParameterSchema = new Schema(
     type: {
       type: String,
       required: true,
-      enum: ['number', 'ranges', 'select', 'checkboxes'],
+      enum: ['number', 'ranges', 'participantPricing', 'select', 'checkboxes'],
     },
     required: Boolean,
     unit: String,
@@ -61,6 +69,8 @@ const serviceParameterSchema = new Schema(
     min: Number,
     max: Number,
     pricePerUnit: Number,
+    pricePerParticipant: Number,
+    discountTiers: { type: [participantDiscountTierSchema], default: undefined },
     durationPerUnit: Number,
     mode: { type: String, enum: ['base', 'adjustment'] },
     tiers: { type: [serviceParameterTierSchema], default: undefined },

@@ -195,7 +195,7 @@ export const buildPartyOrderAccessFilter = (context) => {
 const orderFieldResource = (field) => {
   if (['orderTypeId', 'orderTypeSnapshot', 'calendarImportedAt', 'calendarImportChecked'].includes(field.split('.')[0])) return 'orders.title'
   if (field === 'googleCalendarSyncDisabled') return 'orders.eventDate'
-  if (['bookingVersion', 'serviceSelections'].includes(field.split('.')[0])) return 'orders.servicesIds'
+  if (['bookingVersion', 'serviceSelections', 'servicePackages'].includes(field.split('.')[0])) return 'orders.servicesIds'
   if (field === 'places') return 'orders.locationId'
   if (field === 'rental.endsAt') return 'orders.dateEnd'
   if (field === 'rental' || field === 'rental.startsAt') return 'orders.eventDate'
@@ -245,6 +245,12 @@ export const filterPartyOrderForAccess = (context, order) => {
         title: item.title,
         durationMinutes: item.durationMinutes,
         includedRentalMinutes: item.includedRentalMinutes,
+        ...(item.packageInstanceId && (!multiPlace || canSeePlace) ? {
+          lineId: item.lineId,
+          packageInstanceId: item.packageInstanceId,
+          packageEntryId: item.packageEntryId,
+          detachedFieldIds: item.detachedFieldIds,
+        } : {}),
         ...(multiPlace ? {
           lineId: item.lineId,
           ...(canSeePlace ? { placeId: item.placeId } : {}),
@@ -279,6 +285,7 @@ export const filterPartyOrderForAccess = (context, order) => {
         locationAddress: place.locationAddress,
         timeZone: place.timeZone,
         guestCount: place.guestCount,
+        ...(canSeeServices && place.servicePackages?.length ? { servicePackages: place.servicePackages } : {}),
         ...(canSeeStart ? { eventDate: place.eventDate } : {}),
         ...(canSeeEnd ? { dateEnd: place.dateEnd } : {}),
         ...(canSeeStart && canSeeEnd ? { rental: place.rental, durationMinutes: place.durationMinutes } : {}),
@@ -315,9 +322,10 @@ export const filterPartyOrderForAccess = (context, order) => {
     }
     if (!canPartyAccess(context, { resource: orderFieldResource(field), order })) continue
     if (field === 'orderItems' && Array.isArray(value) && (multiPlace || !canSeeServices)) {
-      output.orderItems = value.map(({ serviceConfiguration, placeId, eventDate, dateEnd, ...item }) => ({
+      output.orderItems = value.map(({ serviceConfiguration, placeId, eventDate, dateEnd, packageInstanceId, packageEntryId, detachedFieldIds, ...item }) => ({
         ...item,
         ...(canSeeServices && serviceConfiguration ? { serviceConfiguration } : {}),
+        ...(canSeeServices && (!multiPlace || canSeePlace) && packageInstanceId ? { packageInstanceId, packageEntryId, detachedFieldIds } : {}),
         ...(canSeePlace && placeId ? { placeId } : {}),
         ...(canSeeStart && eventDate ? { eventDate } : {}),
         ...(canSeeEnd && dateEnd ? { dateEnd } : {}),

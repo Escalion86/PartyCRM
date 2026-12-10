@@ -78,7 +78,8 @@ export const updatePartyOrderPricing = async ({ context, orderId, body }) => {
     : { clientPayment: { totalAmount: body.contractAmount } }
   const saved = await Orders.findOneAndUpdate(
     { _id: orderId, tenantId: context.tenantId, ...getPartyOrderWriteGuard(order) },
-    { $set: { contractAmount: body.contractAmount, ...paymentTotal, orderItems: [], agreedProposal: {} }, $inc: { commercialRevision: 1 } },
+    { $set: { contractAmount: body.contractAmount, ...paymentTotal, orderItems: [], agreedProposal: {} },
+      ...(order.servicePackages?.length ? { $unset: { servicePackages: 1 } } : {}), $inc: { commercialRevision: 1 } },
     { returnDocument: 'after', runValidators: true }
   ).lean()
   if (!saved) conflict()

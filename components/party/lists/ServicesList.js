@@ -8,6 +8,7 @@ import { useAtomValue } from 'jotai'
 import serviceGroupsAtom from '@state/atoms/serviceGroupsAtom'
 import cn from 'classnames'
 import { buildServicesListViewModel } from './servicesListViewModel'
+import PartyServicePackagesCatalog from '@components/party/services/PartyServicePackagesCatalog'
 
 const specializationLabels = {
   animator: 'Аниматор',
@@ -121,6 +122,7 @@ const ServiceCard = ({ service, canManage, onEdit, onDelete }) => {
 }
 
 export default function ServicesList({
+  companyId,
   services,
   canManage,
   onEdit,
@@ -130,6 +132,8 @@ export default function ServicesList({
 }) {
   const serviceGroups = useAtomValue(serviceGroupsAtom)
   const [expandedGroups, setExpandedGroups] = useState({})
+  const [view, setView] = useState('services')
+  const showPackages = Boolean(canManage && companyId && view === 'packages')
 
   const toggleGroup = (groupId) => {
     setExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }))
@@ -244,24 +248,40 @@ export default function ServicesList({
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xl font-semibold">Услуги</h2>
         <div className="flex items-center gap-3">
-          {servicesCount !== undefined && (
+          {!showPackages && servicesCount !== undefined && (
             <span className="text-sm text-black/55">{servicesCount}</span>
           )}
-          {canManage && onCreateClick && (
+          {!showPackages && canManage && onCreateClick && (
             <button
               type="button"
               onClick={onCreateClick}
-              className="grid h-10 w-10 place-items-center rounded-md bg-sky-600 text-2xl leading-none font-semibold text-white transition-colors hover:bg-sky-700"
-              aria-label="Добавить услугу"
-              title="Добавить услугу"
+              className="min-h-11 cursor-pointer rounded-lg bg-sky-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-sky-700"
             >
-              +
+              Новая услуга
             </button>
           )}
         </div>
       </div>
 
-      <div className="mt-5 grid gap-3">{renderServices()}</div>
+      {canManage && companyId && (
+        <div role="group" aria-label="Раздел каталога" className="mt-4 flex w-fit flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
+          {[['services', 'Отдельные услуги'], ['packages', 'Пакеты услуг']].map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={view === value}
+              className={cn('min-h-11 cursor-pointer rounded-md px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-sky-700',
+                view === value ? 'bg-white text-slate-900' : 'text-slate-700 hover:bg-sky-50')}
+              onClick={() => setView(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="mt-5 grid gap-3">
+        {showPackages ? <PartyServicePackagesCatalog key={companyId} companyId={companyId} services={services} /> : renderServices()}
+      </div>
     </div>
   )
 }

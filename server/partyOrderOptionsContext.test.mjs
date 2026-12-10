@@ -10,7 +10,7 @@ import { redactPartyLocationRentalConfiguration } from '../helpers/partyMultiPla
 
 const tenantId = 'a'.repeat(24), orderId = 'b'.repeat(24), staffId = 'c'.repeat(24), managerId = 'd'.repeat(24), clientId = 'e'.repeat(24)
 const code = (await readFile(new URL('../app/api/party/order-options/route.js', import.meta.url), 'utf8')).replace(/^import[\s\S]*?from '[^']+'\r?\n/gm, '').replace(/^export /gm, '')
-function setup(grants = {}, patch = {}, brief = async () => ({ ok: true }), catalog = [], locationCatalog = []) {
+function setup(grants = {}, patch = {}, brief = async () => ({ ok: true }), catalog = [], locationCatalog = [], packages = []) {
   const context = { tenantId, role: 'performer', staff: { _id: 'f'.repeat(24), tenantId, status: 'active', role: 'performer', positionId: 'position' }, position: { active: true, permissions: { orders: 'read', 'orders.assignedStaff': 'read', 'orders.client.name': 'read', ...grants }, orderScope: { locationIds: ['own'] } }, company: { _id: tenantId, settings: {} } }
   const order = { _id: orderId, tenantId, locationId: 'own', status: 'active', clientId, assignedStaff: [{ staffId }], responsibleStaffId: managerId, ...patch }
   const filters = [], lookups = []
@@ -23,6 +23,7 @@ function setup(grants = {}, patch = {}, brief = async () => ({ ok: true }), cata
     redactPartyServiceConfigurationPrices,
     redactPartyLocationRentalConfiguration,
     getPartyOrderTypes: async () => [],
+    listPartyServicePackages: async (id) => { assert.equal(id, tenantId); return packages },
     validatePartyBriefForTransition: brief,
     isValidObjectId: (id) => /^[a-f\d]{24}$/i.test(id), getPartyRequestContext: async () => ({ context }),
     partyError: (status, code) => ({ status, code }), NextResponse: { json: (body) => ({ status: 200, body }) },
@@ -58,6 +59,18 @@ function setup(grants = {}, patch = {}, brief = async () => ({ ok: true }), cata
   const GET = new Function(...Object.keys(deps), `${code}\nreturn GET`)(...Object.values(deps))
   return { context, filters, lookups, models: () => modelCalls, request: (id = orderId) => GET({ url: `https://party.test/api/party/order-options?orderId=${id}` }) }
 }
+
+test('only service editors get packages whose entries exist in the available catalog', async () => {
+  const services = [{ _id: 's1', title: 'Игра' }]
+  const packages = [
+    { _id: 'p1', title: 'Праздник', entries: [{ serviceId: 's1' }] },
+    { _id: 'p2', title: 'Архивная услуга', entries: [{ serviceId: 'archived' }] },
+  ]
+  const reader = await setup({ 'orders.servicesIds': 'read' }, {}, undefined, services, [], packages).request()
+  assert.deepEqual(reader.body.data.servicePackages, [])
+  const editor = await setup({ 'orders.servicesIds': 'edit' }, {}, undefined, services, [], packages).request()
+  assert.deepEqual(editor.body.data.servicePackages, [packages[0]])
+})
 
 test('contextual catalogs resolve an order outside the default list and retain assigned archived names without phone access', async () => {
   const state = setup()

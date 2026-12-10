@@ -81,6 +81,32 @@ test('a multiple-venue draft restores separate selections and unfinished times',
   assert.equal(restore(), null)
 })
 
+test('a package draft restores blank package values and detached service fields', () => {
+  const value = snapshot()
+  value.step = value.reachedStep = STEP.services
+  value.draft.servicePackages = [{
+    id: 'birthday', packageId: 'package', version: 3,
+    definition: {
+      title: 'День рождения',
+      variables: [{ id: 'guests', title: 'Гости', unit: 'чел.', allowDecimal: false, defaultValue: 20 }],
+      entries: [{
+        id: 'entry', serviceId: 'game', quantity: 1,
+        parameters: { optionIds: { mode: 'guided' } },
+        bindings: [{ variableId: 'guests', fieldId: 'participants' }],
+      }],
+    },
+    values: { guests: '' },
+  }]
+  value.draft.serviceSelections = [{
+    lineId: 'line', serviceId: 'game', quantity: 1, packageInstanceId: 'birthday', packageEntryId: 'entry',
+    detachedFieldIds: ['participants'], parameters: { participants: '18', addonIds: [], optionIds: { mode: 'guided' } },
+  }]
+  const restore = () => decodePartyOrderWizardDraft(scope, encodePartyOrderWizardDraft(scope, value, now), now)
+  assert.deepEqual(restore(), value)
+  value.draft.serviceSelections[0].detachedFieldIds = [{ field: 'participants' }]
+  assert.equal(restore(), null)
+})
+
 test('client creation preserves the editable name line and legacy drafts are still recoverable', () => {
   const value = snapshot()
   value.clientForm = { open: true, draft: { firstName: 'Анна', secondName: 'Иванова', thirdName: '', phone: null, email: '' } }

@@ -5,15 +5,18 @@ import FieldHelp from '@components/FieldHelp'
 import Modal from '@components/Modal'
 import {
   editablePartyServiceConfiguration,
+  isPartyServiceBaseField,
   normalizePartyServiceConfiguration,
   normalizePartyServiceOptions,
   normalizePartyServiceRanges,
+  previewPartyParticipantPricing,
 } from '@helpers/partyServiceConfiguration'
 import { getFormSnapshot } from '@helpers/useUnsavedChanges'
 
 const types = {
   number: { label: 'Число', description: 'Ввод количества с расчётом за единицу.' },
   ranges: { label: 'Диапазоны', description: 'Ввод числа с отдельными правилами для каждого диапазона.' },
+  participantPricing: { label: 'Цена за участника со скидками', description: 'Одна ставка и скидка на всех участников при достижении порога.' },
   select: { label: 'Список', description: 'Выбор одного варианта.' },
   checkboxes: { label: 'Галочки', description: 'Выбор нескольких вариантов.' },
 }
@@ -42,14 +45,16 @@ const durationChangeHelp = 'Количество минут, на которое
 
 const newOption = () => ({ id: crypto.randomUUID(), title: '', priceDelta: '', durationDelta: '' })
 const numericType = (type) => type === 'number' || type === 'ranges'
+const choiceType = (type) => type === 'select' || type === 'checkboxes'
 const newField = (type) => ({
   id: crypto.randomUUID(),
   type,
-  title: '',
+  title: type === 'participantPricing' ? 'Количество участников' : '',
   required: numericType(type),
   ...(numericType(type) ? { unit: '', allowDecimal: false } : {}),
   ...(type === 'ranges' ? { mode: 'adjustment', tiers: [] } : {}),
-  ...(!numericType(type) ? { options: [] } : {}),
+  ...(type === 'participantPricing' ? { pricePerParticipant: '', discountTiers: [] } : {}),
+  ...(choiceType(type) ? { options: [] } : {}),
 })
 const replaceAt = (items, index, next) => items.map((item, position) => position === index ? next : item)
 const removeAt = (items, index) => items.filter((_, position) => position !== index)
@@ -146,6 +151,79 @@ const numberFormat = new Intl.NumberFormat('ru-RU')
 const numberText = (value) => numberFormat.format(value)
 const changeText = (value, unit) => (value > 0 ? '+' : '') + numberText(value ?? 0) + ' ' + unit
 const cardListClass = 'grid gap-2 sm:grid-cols-2'
+
+function ParticipantPricingRules({ draft, change }) {
+  const { discountTiers } = draft
+  const thresholdInput = useRef(null)
+  const addThreshold = useRef(null)
+  let samples = []
+  try {
+    const { fields: [field] } = normalizePartyServiceConfiguration({ fields: [draft] })
+    const counts = field.discountTiers.length
+      ? field.discountTiers.flatMap(({ min }) => min > 1 ? [min - 1, min] : [min])
+      : [1]
+    samples = [...new Set(counts)].map((count) => previewPartyParticipantPricing(field, count)).filter(Boolean)
+  } catch {
+    // Saving validates incomplete entries. The preview uses complete rules only.
+  }
+
+  return (
+    <div className="space-y-4">
+      <NumberField label="Цена за участника, ₽"
+        help="Ставка задаёт базовую стоимость услуги по числу участников. Дополнительные параметры применяются после скидки."
+        min={0} step={0.01} required value={draft.pricePerParticipant} onChange={change('pricePerParticipant')} />
+      <fieldset className="min-w-0 space-y-2">
+        <legend className="text-sm font-semibold text-slate-900">Скидки по числу участников</legend>
+        <p className="text-sm text-slate-600">Скидка действует на всех участников с указанного количества включительно. До первого порога действует полная ставка.</p>
+        {discountTiers.map((tier, index) => {
+          const changeTier = (key) => (value) => change('discountTiers')(replaceAt(discountTiers, index, { ...tier, [key]: value }))
+          return (
+            <fieldset key={tier.rowKey} className="grid min-w-0 grid-cols-2 items-end gap-x-3 gap-y-1 border-b border-slate-200 pb-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+              <legend className="sr-only">Порог скидки {index + 1}</legend>
+              <NumberField label="От, чел." required min={1} max={numericLimit} inputRef={index === discountTiers.length - 1 ? thresholdInput : undefined}
+                value={tier.min} onChange={changeTier('min')} />
+              <NumberField label="Скидка, %" required min={0} max={100} step={0.01} value={tier.percent} onChange={changeTier('percent')} />
+              <div className="col-span-full justify-self-end sm:col-span-1">
+                <RemoveButton label={`Удалить порог скидки ${index + 1}`} onClick={() => {
+                  change('discountTiers')(removeAt(discountTiers, index))
+                  requestAnimationFrame(() => addThreshold.current?.focus())
+                }} />
+              </div>
+            </fieldset>
+          )
+        })}
+        <button type="button" ref={addThreshold} className={secondaryButton} disabled={discountTiers.length >= itemLimit}
+          onClick={() => {
+            change('discountTiers')([...discountTiers, { rowKey: crypto.randomUUID(), min: '', percent: '' }])
+            requestAnimationFrame(() => thresholdInput.current?.focus())
+          }}>
+          Добавить порог скидки
+        </button>
+      </fieldset>
+      {samples.length > 0 && (
+        <table className="w-full text-sm tabular-nums text-slate-800">
+          <caption className="pb-2 text-left font-semibold text-slate-900">Примеры стоимости</caption>
+          <thead className="border-b border-slate-200 text-slate-700">
+            <tr>
+              <th scope="col" className="py-1 pr-1 text-left font-medium">Участников</th>
+              <th scope="col" className="px-1 text-right font-medium">Скидка</th>
+              <th scope="col" className="pl-1 text-right font-medium">Итого</th>
+            </tr>
+          </thead>
+          <tbody>
+            {samples.map(({ count, discountPercent, total }) => (
+              <tr key={count} className="border-b border-slate-200">
+                <td className="py-1 pr-1">{numberText(count)}</td>
+                <td className="px-1 text-right">{numberText(discountPercent)}%</td>
+                <td className="pl-1 text-right">{numberText(total)} ₽</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
 
 function ConfigurationCard({ title, summary, details, editLabel, removeLabel, onEdit, onRemove }) {
   return (
@@ -341,7 +419,11 @@ export default function PartyServiceConfigurationEditor({ value, onChange, disab
   const ruleKey = draft?.type === 'ranges' ? 'tiers' : 'options'
 
   const open = (event, index = null) => {
-    const initial = fields[index] ?? null
+    const field = fields[index] ?? null
+    const initial = field?.type === 'participantPricing' ? {
+      ...field,
+      discountTiers: field.discountTiers.map((tier) => ({ ...tier, rowKey: `threshold-${tier.min}` })),
+    } : field
     trigger.current = event.currentTarget
     setError('')
     setEditor({ index, initial, draft: initial, choosingType: !initial })
@@ -394,7 +476,7 @@ export default function PartyServiceConfigurationEditor({ value, onChange, disab
       requestAnimationFrame(() => errorRef.current?.focus())
     }
   }
-  const baseInUse = fields.some((field) => field.id !== draft?.id && field.type === 'ranges' && field.mode === 'base')
+  const baseInUse = fields.some((field) => field.id !== draft?.id && isPartyServiceBaseField(field))
 
   return (
     <>
@@ -407,7 +489,9 @@ export default function PartyServiceConfigurationEditor({ value, onChange, disab
                 key={field.id}
                 title={field.title}
                 summary={[types[field.type]?.label, field.unit].filter(Boolean).join(' · ')}
-                details={field.tiers ? `Диапазонов: ${field.tiers.length}` : field.options ? `Вариантов: ${field.options.length}` : ''}
+                details={field.type === 'participantPricing'
+                  ? `${numberText(field.pricePerParticipant)} ₽ за участника${field.discountTiers.length ? ` · порогов скидки: ${field.discountTiers.length}` : ''}`
+                  : field.tiers ? `Диапазонов: ${field.tiers.length}` : field.options ? `Вариантов: ${field.options.length}` : ''}
                 editLabel={`Редактировать параметр ${field.title}`}
                 removeLabel={`Удалить параметр ${field.title}`}
                 onEdit={(event) => open(event, index)}
@@ -440,13 +524,17 @@ export default function PartyServiceConfigurationEditor({ value, onChange, disab
         >
           {choosingType ? (
             <div className="grid gap-2 sm:grid-cols-2" aria-label="Тип параметра" role="group">
-              {Object.entries(types).map(([type, { label, description }], index) => (
-                <button type="button" ref={index === 0 ? initialFocus : undefined} key={type} onClick={() => choose(type)}
-                  className="min-h-11 cursor-pointer rounded-lg border border-slate-200 px-3 py-3 text-start hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-sky-700">
-                  <span className="block text-sm font-semibold text-slate-900">{label}</span>
-                  <span className="mt-1 block text-sm text-slate-600">{description}</span>
-                </button>
-              ))}
+              {Object.entries(types).filter(([type]) => !priceOnly || type !== 'participantPricing')
+                .map(([type, { label, description }], index) => {
+                  const blocked = type === 'participantPricing' && baseInUse
+                  return (
+                    <button type="button" ref={index === 0 ? initialFocus : undefined} key={type} disabled={blocked} onClick={() => choose(type)}
+                      className="min-h-11 cursor-pointer rounded-lg border border-slate-200 px-3 py-3 text-start hover:border-sky-400 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:bg-slate-50">
+                      <span className="block text-sm font-semibold text-slate-900">{label}</span>
+                      <span className="mt-1 block text-sm text-slate-600">{blocked ? 'Базовую стоимость уже задаёт другой параметр.' : description}</span>
+                    </button>
+                  )
+                })}
             </div>
           ) : (
             <div className="space-y-3">
@@ -460,15 +548,18 @@ export default function PartyServiceConfigurationEditor({ value, onChange, disab
                 <TextField label="Единица измерения" help="Подпись рядом с числом в заказе. Например, чел., км или ч."
                   maxLength={80} placeholder="Например, человек или км" value={draft.unit} onChange={change('unit')} />
               )}
-              <div className="flex flex-wrap gap-x-5">
-                <Checkbox checked={draft.required} onChange={change('required')}
-                  help="Оператор должен заполнить поле при оформлении заказа. Для группы галочек достаточно выбрать хотя бы один вариант.">Обязательный параметр</Checkbox>
-                {numericType(draft.type) && <Checkbox checked={draft.allowDecimal} onChange={change('allowDecimal')}
-                  help="Позволяет вводить значения с точностью до двух знаков после запятой, например 2,5 часа.">Разрешены дробные значения</Checkbox>}
-              </div>
+              {draft.type !== 'participantPricing' && (
+                <div className="flex flex-wrap gap-x-5">
+                  <Checkbox checked={draft.required} onChange={change('required')}
+                    help="Оператор должен заполнить поле при оформлении заказа. Для группы галочек достаточно выбрать хотя бы один вариант.">Обязательный параметр</Checkbox>
+                  {numericType(draft.type) && <Checkbox checked={draft.allowDecimal} onChange={change('allowDecimal')}
+                    help="Позволяет вводить значения с точностью до двух знаков после запятой, например 2,5 часа.">Разрешены дробные значения</Checkbox>}
+                </div>
+              )}
+              {draft.type === 'participantPricing' && <ParticipantPricingRules draft={draft} change={change} />}
               {draft.type === 'number' && <NumericRules draft={draft} change={change} priceOnly={priceOnly} />}
               {draft.type === 'ranges' && <RangeRules draft={draft} change={change} baseInUse={baseInUse} openRule={openRule} removeRule={removeRule} addRef={addRule} priceOnly={priceOnly} />}
-              {!numericType(draft.type) && <ChoiceRules options={draft.options} openRule={openRule} removeRule={removeRule} addRef={addRule} priceOnly={priceOnly} />}
+              {choiceType(draft.type) && <ChoiceRules options={draft.options} openRule={openRule} removeRule={removeRule} addRef={addRule} priceOnly={priceOnly} />}
             </div>
           )}
         </Modal>

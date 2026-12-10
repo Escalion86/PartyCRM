@@ -6,6 +6,7 @@ import partyCompaniesSchema from '@schemas/partyCompaniesSchema'
 import partyLocationsSchema from '@schemas/partyLocationsSchema'
 import partyOrdersSchema from '@schemas/partyOrdersSchema'
 import partyServicesSchema from '@schemas/partyServicesSchema'
+import partyServicePackagesSchema from '@schemas/partyServicePackagesSchema'
 import partyServiceGroupsSchema from '@schemas/partyServiceGroupsSchema'
 import partyStaffSchema from '@schemas/partyStaffSchema'
 import partyRolesSchema from '@schemas/partyRolesSchema'
@@ -173,6 +174,16 @@ export const getPartyServiceModel = () =>
       schema.index({ tenantId: 1, status: 1, title: 1 })
       schema.index({ tenantId: 1, specialization: 1, status: 1 })
     },
+  })
+
+export const getPartyServicePackageModel = () =>
+  getProductModel({
+    product: PRODUCTS.PARTYCRM,
+    name: 'ServicePackage',
+    collectionName: 'servicePackages',
+    schemaDefinition: partyServicePackagesSchema,
+    schemaOptions: { timestamps: true },
+    configureSchema: (schema) => schema.index({ tenantId: 1, status: 1, title: 1 }),
   })
 
 export const getPartyOrderModel = () =>

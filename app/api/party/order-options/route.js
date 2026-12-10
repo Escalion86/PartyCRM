@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getPartyOrderTypes } from '@server/partyOrderTypes'
+import { listPartyServicePackages } from '@server/partyServicePackages'
 import { validatePartyBriefForTransition } from '@server/partyBriefTemplates'
 import { isPartyCompanyModuleEnabled } from '@helpers/partyCompanyModules'
 import { redactPartyServiceConfigurationPrices } from '@helpers/partyServiceConfiguration'
@@ -125,7 +126,7 @@ export async function GET(req) {
         : []),
     ]),
   ]
-  const [clients, staff, services, locations, orderTypes] = await Promise.all([
+  const [clients, staff, services, locations, orderTypes, servicePackages] = await Promise.all([
     canReadClients
       ? Clients.find({
           tenantId: context.tenantId,
@@ -175,7 +176,9 @@ export async function GET(req) {
           .lean()
       : [],
     can('orders.title') ? getPartyOrderTypes(context) : [],
+    can('orders.servicesIds', 'edit') ? listPartyServicePackages(context.tenantId) : [],
   ])
+  const availableServiceIds = new Set(services.map(({ _id }) => String(_id)))
   const initialWizardStep = selectedOrder
     ? await getInitialWizardStep({ context, order: selectedOrder, can, services, locations })
     : null
@@ -232,6 +235,7 @@ export async function GET(req) {
           ? { ...location, rentalConfiguration: redactPartyLocationRentalConfiguration(location.rentalConfiguration) }
           : location),
       orderTypes,
+      servicePackages: servicePackages.filter(({ entries }) => entries.every(({ serviceId }) => availableServiceIds.has(String(serviceId)))),
       ...(selectedOrder ? { initialWizardStep } : {}),
       context: {
         tenantId: context.tenantId,

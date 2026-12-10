@@ -175,7 +175,8 @@ export async function PATCH(req, { params }) {
       new Set(body.assignedStaff.map((entry) => String(entry?.staffId || '').toLowerCase())).size !== body.assignedStaff.length)
     return partyError(400, 'partycrm_invalid_assignment_place', 'Исполнителя можно назначить на заказ только один раз', 'validation')
 
-  if (body.bookingVersion !== 1 && currentOrder.bookingVersion !== 1 && Object.hasOwn(body, 'serviceSelections'))
+  if ((isMultiPlace || (body.bookingVersion !== 1 && currentOrder.bookingVersion !== 1)) &&
+      ['serviceSelections', 'servicePackages'].some((field) => Object.hasOwn(body, field)))
     return partyError(
       400,
       'partycrm_service_configuration_requires_booking',
@@ -355,7 +356,7 @@ export async function PATCH(req, { params }) {
   // A stale editor must never resurrect the embedded ledger after migration.
   if (currentOrder.legacyLedgerMigrationId) payload.transactions = []
   const touchesCommercialFields = [
-    'places', 'serviceSelections', 'orderTypeId', 'rental', 'discount',
+    'places', 'serviceSelections', 'servicePackages', 'orderTypeId', 'rental', 'discount',
     'servicesIds',
     'serviceTitle',
     'contractAmount',
@@ -385,8 +386,10 @@ export async function PATCH(req, { params }) {
     JSON.stringify(currentOrder.orderItems || [])
   const placesChanged = Object.hasOwn(body, 'places') &&
     JSON.stringify(payload.places || []) !== JSON.stringify(currentOrder.places || [])
+  const servicePackagesChanged = JSON.stringify(payload.servicePackages || []) !==
+    JSON.stringify(currentOrder.servicePackages || [])
   const commercialChanged =
-    touchesCommercialFields && (servicesOrAmountChanged || orderItemsChanged || placesChanged)
+    touchesCommercialFields && (servicesOrAmountChanged || orderItemsChanged || placesChanged || servicePackagesChanged)
   if (commercialChanged) {
     if (servicesOrAmountChanged && !orderItemsChanged && ![1, 2].includes(payload.bookingVersion)) payload.orderItems = []
     payload.agreedProposal = {}

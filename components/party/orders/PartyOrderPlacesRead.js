@@ -1,4 +1,5 @@
 import PartyOrderServiceDetails from './PartyOrderServiceDetails'
+import { PartyOrderPackagesRead } from './PartyOrderPackages'
 
 const dateText = (value, timeZone) => value ? new Date(value).toLocaleString('ru-RU', {
   timeZone, day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
@@ -9,17 +10,17 @@ export default function PartyOrderPlacesRead({ order, timeZone = 'Asia/Krasnoyar
   const places = order.places || []
   if (!places.length) return null
   const items = showServices ? order.orderItems || order.serviceSelections || [] : []
-  const renderLines = (lines) => lines.length > 0 && (
-    <ul className="divide-y divide-slate-100">
-      {lines.map((item, index) => <li key={item.lineId || `${item.serviceId}:${index}`} className="flex min-w-0 items-baseline justify-between gap-3 py-2 text-sm">
+  const renderLines = (lines, packages, title) => (
+    <PartyOrderPackagesRead items={lines} packages={packages} label={title} renderLine={(item, index) => (
+      <li key={item.lineId || `${item.serviceId}:${index}`} className="flex min-w-0 items-baseline justify-between gap-3 py-2 text-sm">
         <div className="min-w-0 [overflow-wrap:anywhere]">
           {item.title}{Number(item.quantity) > 1 ? ` × ${item.quantity}` : ''}
           {item.durationMinutes ? ` · ${item.durationMinutes * item.quantity} мин` : ''}
           <PartyOrderServiceDetails item={item} />
         </div>
         {showPricing && item.total != null && <span className="shrink-0 tabular-nums">{money(item.total)}</span>}
-      </li>)}
-    </ul>
+      </li>
+    )} />
   )
   return (
     <section className="space-y-3">
@@ -37,7 +38,7 @@ export default function PartyOrderPlacesRead({ order, timeZone = 'Asia/Krasnoyar
             {rent && <p className="text-sm text-slate-600">Аренда · {rent}</p>}
             {program && <p className="text-sm text-slate-600">Программа · {program}</p>}
             {place.locationConfiguration?.details?.length > 0 && <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">{place.locationConfiguration.details.join(' · ')}</p>}
-            {renderLines(items.filter((item) => item.placeId === place.id))}
+            {renderLines(items.filter((item) => item.placeId === place.id), place.servicePackages, `Услуги — ${place.locationTitle || 'Сохранённая площадка'}`)}
             {pricing && <p className="text-sm tabular-nums">
               Аренда {money(pricing.rentalKopecks / 100)}
               {pricing.rentalExtrasKopecks > 0 ? ` · Доплаты ${money(pricing.rentalExtrasKopecks / 100)}` : ''}

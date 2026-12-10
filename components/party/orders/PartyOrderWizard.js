@@ -39,6 +39,14 @@ import PartyInitialExpectations from './PartyInitialExpectations'
 import usePartyOrderWizardDraft from './usePartyOrderWizardDraft'
 import { getPartyOrderWizardDraftScope } from '@helpers/partyOrderWizardDraft'
 import { emptyPartyOrderServiceParameters, previewPartyOrderService } from '@helpers/partyOrderServicePreview'
+import {
+  partyOrderPackageFieldLinks,
+  partyOrderPackageValuesError,
+  retainPartyOrderServicePackages,
+  serializePartyOrderServicePackages,
+  serializePartyOrderServiceSelection,
+  storedPartyOrderServiceSelection,
+} from '@helpers/partyOrderServicePackages'
 import { PARTY_ORDER_WIZARD_STEP as STEP } from '@helpers/partyOrderWizardSteps'
 import { isPartyCompanyModuleEnabled } from '@helpers/partyCompanyModules'
 import { calculatePartyMultiPlaceTotal } from '@helpers/partyMultiPlaceBooking'
@@ -54,6 +62,7 @@ import {
   PartyMultiPlaceServices,
   PartyMultiPlaceTime,
 } from './PartyMultiPlaceOrderSteps'
+import { PartyOrderPackageList, PartyOrderPackagePicker } from './PartyOrderPackages'
 
 const input =
   'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 aria-invalid:border-red-700'
@@ -68,11 +77,7 @@ const selectionOf = (order) =>
   (order.serviceSelections || order.orderItems?.length
     ? (order.serviceSelections || order.orderItems)
         .filter((item) => item.serviceId)
-        .map((item) => ({
-          serviceId: String(item.serviceId),
-          quantity: item.quantity,
-          ...(item.serviceConfiguration?.parameters ? { parameters: item.serviceConfiguration.parameters } : {}),
-        }))
+        .map(storedPartyOrderServiceSelection)
     : (order.servicesIds || []).map((serviceId) => ({
         serviceId: String(serviceId),
         quantity: 1,
@@ -122,6 +127,7 @@ function Wizard({
       formatAddressPoolShort({ ...order.clientAddress, comment: '' }),
     clientAddress: normalizePartyPoolAddress(order.clientAddress),
     serviceSelections: selectionOf(order),
+    ...(order.servicePackages?.length ? { servicePackages: order.servicePackages } : {}),
     places: storedPartyOrderPlaceDrafts(order),
     eventDate: order.eventDate || '',
     rental:
@@ -143,6 +149,7 @@ function Wizard({
   const [orderTypeCatalog, setOrderTypeCatalog] = useState(null)
   const [typeCreateOpen, setTypeCreateOpen] = useState(false)
   const [serviceEditor, setServiceEditor] = useState(null)
+  const [packagePicker, setPackagePicker] = useState(null)
   const [catalogChanges, setCatalogChanges] = useState({})
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [updatedLocations, setUpdatedLocations] = useState({})
@@ -343,10 +350,10 @@ function Wizard({
   )
   const priorItems = new Map((order.orderItems || order.serviceSelections || [])
     .filter((item) => item.serviceId).map((item) => [String(item.serviceId), item]))
-  const previewServices = (selections, changedService) => selections.map((selection) => {
+  const previewServices = (selections, changedService, packages = draft.servicePackages) => selections.map((selection) => {
     const id = String(selection.serviceId)
     const service = String(changedService?._id) === id ? changedService : servicesById.get(id)
-    return previewPartyOrderService(service, priorItems.get(id), selection)
+    return { ...previewPartyOrderService(service, priorItems.get(id), selection, packages), selection }
   })
   const servicePreviews = previewServices(draft.serviceSelections)
   const invalidService = !multiPlace && servicePreviews.find(({ error }) => error)
@@ -374,11 +381,12 @@ function Wizard({
   const multiTimeError = canEditPlaces && placePreviews.find(({ timeError }) => timeError)?.timeError
   const multiStepTimeError = canEditPlaces && placePreviews.find(({ timeError, shortRental }) => timeError && !shortRental)?.timeError
   const untimedPlace = canEditPlaces && placePreviews.find(({ timed }) => !timed)
-  const configurationError = multiPlace ? multiServiceError || '' : invalidService
+  const packageValuesError = !multiPlace && (draft.servicePackages || []).map(partyOrderPackageValuesError).find(Boolean)
+  const configurationError = multiPlace ? multiServiceError || '' : packageValuesError?.message || (invalidService
     ? invalidService.configuration
       ? `Проверьте параметры услуги «${invalidService.item.title}».`
       : invalidService.error.message
-    : ''
+    : '')
   const preservedItems = (order.orderItems || []).filter((item) => !item.serviceId)
   const initialSelections = selectionOf(order)
   const incompatible = draft.serviceSelections.filter((selection, index) => {
@@ -449,7 +457,8 @@ function Wizard({
     locationId: previous.locationId,
     eventDate: previous.eventDate,
     rental: previous.rental,
-    serviceSelections: previous.serviceSelections.map((item) => ({ ...item, lineId: crypto.randomUUID() })),
+    serviceSelections: previous.serviceSelections.map((item) => ({ ...item, lineId: item.lineId || crypto.randomUUID() })),
+    servicePackages: previous.servicePackages,
     ...overrides,
   })
   function singleLocationPatch(previous, id, createdLocation) {
@@ -463,7 +472,16 @@ function Wizard({
     }
   }
   const updatePlace = (id, patch) => edit((previous) => ({
-    places: previous.places.map((place) => place.id === id ? { ...place, ...patch } : place),
+    places: previous.places.map((place) => {
+      if (place.id !== id) return place
+      return {
+        ...place,
+        ...(patch.serviceSelections && place.servicePackages ? {
+          servicePackages: retainPartyOrderServicePackages(place.servicePackages, patch.serviceSelections),
+        } : {}),
+        ...patch,
+      }
+    }),
   }))
   const openLocationEditor = (event, placeId = null) => {
     locationEditorTrigger.current = event.currentTarget
@@ -494,10 +512,13 @@ function Wizard({
   }
   const openPlaceParameters = () => edit({ places: [primaryPlace(draft)] })
   const removePlace = (id) => edit((previous) => ({ places: previous.places.filter((place) => place.id !== id) }))
-  const selectServices = (selections, changedService) => {
-    edit({ serviceSelections: selections })
+  const selectServices = (selections, changedService, packages = retainPartyOrderServicePackages(draft.servicePackages, selections)) => {
+    edit({
+      serviceSelections: selections,
+      ...(packages.length || draft.servicePackages ? { servicePackages: packages } : {}),
+    })
     if (!draft.eventDate) {
-      const nextDuration = previewServices(selections, changedService).reduce(
+      const nextDuration = previewServices(selections, changedService, packages).reduce(
         (sum, { item, error }) => error ? sum : sum + Number(item.durationMinutes || 0) * Number(item.quantity || 0),
         0)
       setRentalMinutes(Math.max(1, nextDuration || 60))
@@ -539,6 +560,19 @@ function Wizard({
     const service = servicesById.get(String(serviceId))
     selectServices([...draft.serviceSelections, addServiceSelection(service)])
     if (service.configuration) requestAnimationFrame(() => focusServiceParameters(String(serviceId)))
+  }
+  const packageTemplates = options.servicePackages || []
+  const packagePlace = packagePicker && draft.places?.find(({ id }) => id === packagePicker.placeId)
+  const applyPackage = (instance, selections) => {
+    if (packagePlace) {
+      updatePlace(packagePlace.id, {
+        servicePackages: [...(packagePlace.servicePackages || []), instance],
+        serviceSelections: [...packagePlace.serviceSelections, ...selections],
+      })
+    } else {
+      selectServices([...draft.serviceSelections, ...selections], undefined, [...(draft.servicePackages || []), instance])
+    }
+    setPackagePicker(null)
   }
   const serviceDetails = (service) =>
     service.configuration ? 'Настраиваемая услуга' : `${service.duration || 0} мин${canPrice ? ` · ${money(service.price)}` : ''}`
@@ -746,13 +780,9 @@ function Wizard({
           : {}),
         ...(!multiPlace && can('orders.servicesIds', 'edit')
           ? {
-              serviceSelections: draft.serviceSelections.map(
-                ({ serviceId, quantity }, index) => ({
-                  serviceId,
-                  quantity: Number(quantity),
-                  ...(servicePreviews[index].configuration ? { parameters: servicePreviews[index].normalizedParameters } : {}),
-                })
-              ),
+              ...(draft.servicePackages ? { servicePackages: serializePartyOrderServicePackages(draft.servicePackages) } : {}),
+              serviceSelections: draft.serviceSelections.map((selection, index) =>
+                serializePartyOrderServiceSelection(selection, servicePreviews[index].normalizedParameters)),
             }
           : {}),
         ...(!multiPlace && can('orders.placeType', 'edit')
@@ -1002,7 +1032,7 @@ function Wizard({
       title={title}
       tone="party"
       size="full"
-      inactive={clientPickerVisible || typeCreateOpen || Boolean(serviceEditor) || Boolean(locationEditor) || scheduleOpen}
+      inactive={clientPickerVisible || typeCreateOpen || Boolean(serviceEditor) || Boolean(packagePicker) || Boolean(locationEditor) || scheduleOpen}
       onClose={close}
       disableBackdropClick={busy}
       initialFocusRef={existing ? stepHeading : undefined}
@@ -1190,6 +1220,7 @@ function Wizard({
           {step === STEP.services && multiPlace ? (
             <PartyMultiPlaceServices previews={placePreviews} services={servicesById} orderTypeId={draft.orderTypeId}
               update={updatePlace} canEdit={canEditPlaces && !disabled} canPrice={canPrice} canManageCatalog={canManageCatalog}
+              onOpenPackage={packageTemplates.length ? (placeId) => setPackagePicker({ placeId }) : undefined}
               onOpenService={(placeId, serviceId, trigger) => openServiceEditor(serviceId, trigger, placeId)} showErrors={validationStep === STEP.services} />
           ) : null}
           {step === STEP.services && !multiPlace ? (
@@ -1228,8 +1259,11 @@ function Wizard({
               {servicePreviews.length ? (
                 <div className="space-y-2">
                   <h3 className="text-sm font-semibold text-slate-900">Выбранные услуги</h3>
-                  <ul className="space-y-3" role="list" aria-label="Выбранные услуги">
-                    {servicePreviews.map(({ item, configuration, parameters, error: serviceError }, index) => {
+                  <PartyOrderPackageList instances={draft.servicePackages} lines={servicePreviews} label="Выбранные услуги" listClassName="space-y-3"
+                    showErrors={validationStep === STEP.services}
+                    onChangeValues={canEditServices ? (packageId, values) => selectServices(draft.serviceSelections, undefined,
+                      draft.servicePackages.map((instance) => instance.id === packageId ? { ...instance, values } : instance)) : undefined}
+                    renderLine={({ item, selection, configuration, parameters, error: serviceError }, index, instance) => {
                       const service = servicesById.get(String(item.serviceId))
                       const changeSelection = (patch) => selectServices(draft.serviceSelections.map((entry, position) =>
                         position === index ? { ...entry, ...patch } : entry
@@ -1241,7 +1275,7 @@ function Wizard({
                               ? 'sm:grid-cols-[minmax(0,1fr)_7rem_auto]'
                               : 'sm:grid-cols-[minmax(0,1fr)_auto]'
                           }`}
-                          key={String(item.serviceId)}
+                          key={selection.lineId || String(item.serviceId)}
                           data-order-service-id={String(item.serviceId)}
                         >
                           <div className="min-w-0">
@@ -1300,6 +1334,7 @@ function Wizard({
                               showError={validationStep === STEP.services}
                               canEdit={canEditServices}
                               canPrice={canPrice}
+                              fieldLinks={partyOrderPackageFieldLinks(selection, instance, parameters, changeSelection)}
                               onChange={(value) => changeSelection({ parameters: value })}
                             />
                           ) : canEditServices && service?.configuration && (
@@ -1315,8 +1350,7 @@ function Wizard({
                           )}
                         </li>
                       )
-                    })}
-                  </ul>
+                    }} />
                 </div>
               ) : null}
               {preservedItems.length ? (
@@ -1330,7 +1364,7 @@ function Wizard({
                   ))}
                 </div>
               ) : null}
-              <div className="flex items-end gap-2">
+              <div className="flex flex-wrap items-end gap-2">
               {addableServices.length === 1 ? (
                 <button
                   type="button"
@@ -1367,6 +1401,9 @@ function Wizard({
                   {servicePickerMessage}
                 </p>
               ) : null}
+              {canEditServices && packageTemplates.length > 0 && (
+                <button className={button} type="button" aria-haspopup="dialog" onClick={() => setPackagePicker({})}>Добавить пакет</button>
+              )}
               </div>
               <p className="text-sm font-semibold">
                 {invalidService ? 'Итог программы появится после заполнения параметров.' : (
@@ -1700,6 +1737,11 @@ function Wizard({
       </div>
       {typeCreateOpen && <PartyOrderTypeCreateModal companyId={companyId} onClose={closeTypeCreate} onCreated={applyCreatedOrderType} />}
       {serviceEditor && <PartyOrderServiceModal companyId={companyId} serviceId={serviceEditor.serviceId} onClose={closeServiceEditor} onSaved={applySavedService} />}
+      {packagePicker && <PartyOrderPackagePicker templates={packageTemplates} services={servicesById}
+        selections={packagePlace?.serviceSelections ?? draft.serviceSelections}
+        remainingLines={100 - (multiPlace ? draft.places.reduce((total, place) => total + place.serviceSelections.length, 0) : draft.serviceSelections.length)}
+        context={packagePlace ? { orderTypeId: draft.orderTypeId, locationId: packagePlace.locationId, placeType: 'company_location' } : draft}
+        canPrice={canPrice} onClose={() => setPackagePicker(null)} onApply={applyPackage} />}
       {locationEditor && <PartyOrderLocationCreateModal companyId={companyId} companySettings={locationCompanySettings}
         onCompanySettingsChange={setLocationCompanySettings} onClose={closeLocationEditor} onCreated={applyCreatedLocation} />}
       {scheduleOpen && <PartyOrderScheduleModal companyId={companyId} location={location?.workingSchedule ? location : null} onClose={closeSchedule} onSaved={applySavedSchedule} />}

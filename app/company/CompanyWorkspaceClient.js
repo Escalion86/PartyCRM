@@ -2270,30 +2270,21 @@ export default function CompanyWorkspaceClient({ section = 'overview', canSwitch
         )}
 
         {section === 'services' && (
-          <>
-            <div className="mb-6 flex justify-end">
-              <button
-                type="button"
-                className="cursor-pointer rounded bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700"
-                onClick={() => {
-                  setServiceDraft(EMPTY_PARTY_SERVICE)
-                  setActiveModal('service')
-                }}
-              >
-                Новая услуга
-              </button>
-            </div>
-            <ServicesList
-              services={services}
-              canManage={canManage}
-              onEdit={(service) => {
-                setServiceDraft(service)
-                setEditingServiceId(service._id)
-                setActiveModal('service-edit')
-              }}
-              onDelete={deleteService}
-            />
-          </>
+          <ServicesList
+            companyId={activeCompanyId}
+            services={services}
+            canManage={canManage}
+            onCreateClick={() => {
+              setServiceDraft(EMPTY_PARTY_SERVICE)
+              setActiveModal('service')
+            }}
+            onEdit={(service) => {
+              setServiceDraft(service)
+              setEditingServiceId(service._id)
+              setActiveModal('service-edit')
+            }}
+            onDelete={deleteService}
+          />
         )}
       </main>
 

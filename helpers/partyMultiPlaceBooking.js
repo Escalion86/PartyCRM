@@ -23,6 +23,8 @@ export const normalizePartyLocationRentalConfiguration = (value) => {
     if (value[key] == null) return [key, null]
     if (!Array.isArray(value[key]?.fields)) partyBookingFailure('Добавьте параметры расчёта аренды')
     const configuration = normalizePartyServiceConfiguration(value[key])
+    if (configuration?.fields.some(({ type }) => type === 'participantPricing'))
+      partyBookingFailure('Цена за участника настраивается в услуге')
     if (configuration?.fields.some((field) =>
       field.durationPerUnit || field.tiers?.some((tier) => tier.durationMinutes) ||
       field.options?.some((option) => option.durationDelta)

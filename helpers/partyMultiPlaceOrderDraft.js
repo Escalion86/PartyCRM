@@ -1,20 +1,19 @@
 import { calculatePartyPlaceBooking } from './partyMultiPlaceBooking.js'
 import { isPartyServiceAvailable } from './partyOrderBooking.js'
 import { previewPartyOrderService } from './partyOrderServicePreview.js'
+import {
+  partyOrderPackageValuesError,
+  serializePartyOrderServicePackages,
+  serializePartyOrderServiceSelection,
+  storedPartyOrderServiceSelection,
+} from './partyOrderServicePackages.js'
 
 const minutesBetween = (start, end) => (+new Date(end) - +new Date(start)) / 60000
 const date = (value) => value ? +new Date(value) : NaN
 const text = (value) => value == null ? '' : String(value)
 
-const selectionFromItem = (item) => ({
-  lineId: item.lineId,
-  serviceId: text(item.serviceId),
-  quantity: item.quantity,
-  ...(item.serviceConfiguration?.parameters ? { parameters: item.serviceConfiguration.parameters } : {}),
-})
-
 export const createPartyOrderPlaceDraft = ({
-  id, locationId = '', eventDate = '', rental = null, guestCount, parameters, serviceSelections = [],
+  id, locationId = '', eventDate = '', rental = null, guestCount, parameters, serviceSelections = [], servicePackages,
 } = {}) => ({
   id,
   locationId: text(locationId),
@@ -24,6 +23,7 @@ export const createPartyOrderPlaceDraft = ({
   guestCount: guestCount ?? '',
   parameters: parameters || {},
   serviceSelections,
+  ...(servicePackages ? { servicePackages } : {}),
 })
 
 export const storedPartyOrderPlaceDrafts = (order) => {
@@ -32,7 +32,7 @@ export const storedPartyOrderPlaceDrafts = (order) => {
   for (const item of order.orderItems || order.serviceSelections || []) {
     if (!item.placeId || !item.serviceId) continue
     const items = itemsByPlace.get(item.placeId) || []
-    items.push(selectionFromItem(item))
+    items.push(storedPartyOrderServiceSelection(item))
     itemsByPlace.set(item.placeId, items)
   }
   return (order.places || []).map((place) => createPartyOrderPlaceDraft({
@@ -56,7 +56,7 @@ export const previewPartyOrderPlaceDraft = ({ place, location, servicesById, sav
     const service = servicesById.get(selection.serviceId)
     const prior = savedItems.find((item) => text(item.serviceId) === selection.serviceId &&
       (item.lineId === selection.lineId || (!item.lineId && text(previousLocationId) === place.locationId)))
-    const preview = previewPartyOrderService(service, prior, selection)
+    const preview = previewPartyOrderService(service, prior, selection, place.servicePackages)
     const unchanged = prior && unchangedContext && Number(prior.quantity) === Number(selection.quantity) &&
       JSON.stringify(prior.serviceConfiguration?.parameters) === JSON.stringify(preview.normalizedParameters ?? selection.parameters)
     const quantity = Number(selection.quantity)
@@ -67,7 +67,8 @@ export const previewPartyOrderPlaceDraft = ({ place, location, servicesById, sav
   })
   const title = location?.title || savedPlace?.locationTitle || 'Место'
   const invalidLine = lines.find(({ error, unavailable, quantityInvalid }) => error || unavailable || quantityInvalid)
-  const serviceError = invalidLine && (invalidLine.unavailable
+  const packageError = (place.servicePackages || []).map(partyOrderPackageValuesError).find(Boolean)
+  const serviceError = packageError?.message || invalidLine && (invalidLine.unavailable
     ? `Услуга «${invalidLine.item.title}» недоступна для места «${title}».`
     : invalidLine.quantityInvalid
       ? `Проверьте количество услуги «${invalidLine.item.title}» в месте «${title}».`
@@ -117,10 +118,6 @@ export const serializePartyOrderPlaceDrafts = (previews) => previews.map(({ plac
   eventDate: eventDate || null,
   rental: place.rental,
   parameters: place.parameters,
-  serviceSelections: lines.map(({ selection, configuration, normalizedParameters }) => ({
-    lineId: selection.lineId,
-    serviceId: selection.serviceId,
-    quantity: Number(selection.quantity),
-    ...(configuration && normalizedParameters ? { parameters: normalizedParameters } : {}),
-  })),
+  ...(place.servicePackages ? { servicePackages: serializePartyOrderServicePackages(place.servicePackages) } : {}),
+  serviceSelections: lines.map(({ selection, normalizedParameters }) => serializePartyOrderServiceSelection(selection, normalizedParameters)),
 }))

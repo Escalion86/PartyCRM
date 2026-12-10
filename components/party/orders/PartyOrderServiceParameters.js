@@ -1,6 +1,7 @@
 'use client'
 
 import { useId } from 'react'
+import { previewPartyParticipantPricing } from '@helpers/partyServiceConfiguration'
 
 const input =
   'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 aria-invalid:border-red-700'
@@ -9,6 +10,7 @@ const checkbox =
 const resetButton =
   'min-h-11 cursor-pointer rounded-lg border border-sky-200 bg-white px-3 text-sm font-semibold text-sky-800 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700'
 const signed = (value) => (value > 0 ? '+' : '−') + Math.abs(value).toLocaleString('ru-RU')
+const numberText = (value) => value.toLocaleString('ru-RU')
 const changes = (option, canPrice) => [
   canPrice && Number(option.priceDelta) ? `${signed(option.priceDelta)} ₽` : '',
   Number(option.durationDelta) ? `${signed(option.durationDelta)} мин` : '',
@@ -19,7 +21,23 @@ const isValidNumberInput = (value) => (typeof value === 'number' || typeof value
   Number.isFinite(Number(String(value).replace(',', '.')))
 const knownOption = (field, value) => field.options.some((option) => option.id === value)
 
-function CustomServiceField({ field, id, value, error, canPrice, onChange }) {
+function PackageFieldLink({ link, id, canEdit }) {
+  if (!link) return null
+  return (
+    <div id={`${id}-package`} className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-slate-600">
+      <span className="min-w-0 [overflow-wrap:anywhere]">{link.detached ? 'Значение для этой услуги' : `Из пакета · ${link.variableTitle}`}</span>
+      {canEdit && <button type="button" className="min-h-11 cursor-pointer px-1 text-sky-800 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
+        onClick={() => {
+          link.onToggle()
+          if (!link.detached) requestAnimationFrame(() => document.getElementById(id)?.focus())
+        }}>
+        {link.detached ? 'Вернуть связь' : 'Задать отдельно'}
+      </button>}
+    </div>
+  )
+}
+
+function CustomServiceField({ field, id, value, error, canPrice, canEdit, fieldLink, onChange }) {
   const errorId = `${id}-error`
   const errorProps = error ? { 'aria-invalid': true, 'aria-describedby': errorId } : {}
   const errorText = error && <p id={errorId} className="mt-1 text-sm text-red-800">{error}</p>
@@ -82,7 +100,9 @@ function CustomServiceField({ field, id, value, error, canPrice, onChange }) {
 
   const tiers = field.type === 'ranges' ? field.tiers : []
   const ranges = tiers.map(({ min, max }) => max == null ? `от ${min}` : `${min}–${max}`)
-  const descriptions = [`${id}-unit`, ranges.length ? `${id}-ranges` : '', error ? errorId : ''].filter(Boolean)
+  const pricing = canPrice && field.type === 'participantPricing' ? previewPartyParticipantPricing(field, value) : null
+  const descriptions = [`${id}-unit`, ranges.length ? `${id}-ranges` : '', pricing ? `${id}-pricing` : '',
+    fieldLink ? `${id}-package` : '', error ? errorId : ''].filter(Boolean)
 
   return (
     <div className="min-w-0">
@@ -99,14 +119,23 @@ function CustomServiceField({ field, id, value, error, canPrice, onChange }) {
         max={tiers.at(-1)?.max ?? field.max ?? 100000}
         step={field.allowDecimal ? '0.01' : 1}
         required={field.required}
+        disabled={fieldLink && !fieldLink.detached}
         value={isValidNumberInput(value) ? String(value).replace(',', '.') : ''}
         {...errorProps}
         aria-describedby={descriptions.join(' ')}
         onChange={(event) => onChange(event.target.value)}
       />
+      <PackageFieldLink link={fieldLink} id={id} canEdit={canEdit} />
       {ranges.length > 0 && (
         <p id={`${id}-ranges`} className="mt-1 text-xs text-slate-600">
           Допустимые значения — {ranges.join(', ')}
+        </p>
+      )}
+      {pricing && (
+        <p id={`${id}-pricing`} className="mt-1 text-xs text-sky-900">
+          {numberText(pricing.count)} × {numberText(pricing.rate)} ₽
+          {pricing.discountPercent > 0 ? ` со скидкой ${numberText(pricing.discountPercent)}%` : ''}
+          {' = '}{numberText(pricing.total)} ₽
         </p>
       )}
       {errorText}
@@ -114,7 +143,7 @@ function CustomServiceField({ field, id, value, error, canPrice, onChange }) {
   )
 }
 
-function CustomServiceParameters({ title, configuration, parameters, error, showError, canEdit, canPrice, onChange, subject = 'услуги' }) {
+function CustomServiceParameters({ title, configuration, parameters, error, showError, canEdit, canPrice, fieldLinks, onChange, subject = 'услуги' }) {
   const id = useId()
   const { fields } = configuration
   const values = parameters.values ?? {}
@@ -144,6 +173,8 @@ function CustomServiceParameters({ title, configuration, parameters, error, show
             value={Object.hasOwn(values, field.id) ? values[field.id] : undefined}
             error={activeError && fieldWithError?.id === field.id ? error.message : null}
             canPrice={canPrice}
+            canEdit={canEdit}
+            fieldLink={fieldLinks?.[field.id]}
             onChange={(value) => {
               const next = { ...values, [field.id]: value }
               if (!hasValue(value)) delete next[field.id]
@@ -175,9 +206,12 @@ function LegacyServiceParameters({
   showError,
   canEdit,
   canPrice,
+  fieldLinks,
   onChange,
 }) {
   const id = useId()
+  const participantsId = `${id}-participants`
+  const participantsLink = fieldLinks?.participants
   const participantsRequired = configuration.participantTiers.length > 0
   const invisibleSelection = error && (
     (error.field === 'participants' && !participantsRequired) ||
@@ -198,9 +232,10 @@ function LegacyServiceParameters({
       {(participantsRequired || configuration.optionGroups.length > 0) && (
         <div className="grid gap-3 sm:grid-cols-2">
           {participantsRequired && (
-            <label className="min-w-0 text-sm font-medium">
-              Участники
+            <div className="min-w-0">
+              <label htmlFor={participantsId} className="text-sm font-medium">Участники</label>
               <input
+                id={participantsId}
                 className={input}
                 type="number"
                 inputMode="numeric"
@@ -208,11 +243,14 @@ function LegacyServiceParameters({
                 max={100000}
                 step={1}
                 required
+                disabled={participantsLink && !participantsLink.detached}
                 value={parameters.participants ?? ''}
                 {...errorProps('participants')}
+                aria-describedby={[errorProps('participants')['aria-describedby'], participantsLink ? `${participantsId}-package` : null].filter(Boolean).join(' ') || undefined}
                 onChange={(event) => onChange({ ...parameters, participants: event.target.value })}
               />
-            </label>
+              <PackageFieldLink link={participantsLink} id={participantsId} canEdit={canEdit} />
+            </div>
           )}
           {configuration.optionGroups.map((group) => (
             <label className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]" key={group.id}>

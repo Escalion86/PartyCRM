@@ -663,7 +663,7 @@ export async function POST(req) {
   if (body.bookingVersion === 2 && Array.isArray(body.assignedStaff) &&
       new Set(body.assignedStaff.map((entry) => String(entry?.staffId || '').toLowerCase())).size !== body.assignedStaff.length)
     return partyError(400, 'partycrm_invalid_assignment_place', 'Исполнителя можно назначить на заказ только один раз', 'validation')
-  if (body.bookingVersion !== 1 && Object.hasOwn(body, 'serviceSelections'))
+  if (body.bookingVersion !== 1 && ['serviceSelections', 'servicePackages'].some((field) => Object.hasOwn(body, field)))
     return partyError(
       400,
       'partycrm_service_configuration_requires_booking',

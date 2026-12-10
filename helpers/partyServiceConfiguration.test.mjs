@@ -4,6 +4,7 @@ import {
   calculatePartyServiceConfiguration,
   editablePartyServiceConfiguration,
   normalizePartyServiceConfiguration,
+  previewPartyParticipantPricing,
   redactPartyServiceConfigurationPrices,
 } from './partyServiceConfiguration.js'
 
@@ -153,4 +154,58 @@ test('opening old rules in the custom editor preserves their pricing when saved 
   assert.equal(calculated.unitPrice, unitPrice)
   assert.equal(calculated.durationMinutes, durationMinutes)
   assert.deepEqual(editablePartyServiceConfiguration(null), { fields: [] })
+})
+
+const participantPricing = {
+  id: 'group-size', type: 'participantPricing', title: 'Количество участников',
+  pricePerParticipant: 7000, discountTiers: [{ min: 32, percent: 5 }, { min: 21, percent: 3 }],
+}
+
+test('participant pricing applies the latest inclusive threshold to the entire group and leaves extras undiscounted', () => {
+  const definition = normalizePartyServiceConfiguration({ fields: [participantPricing, customFields.at(-1)] })
+  const [field] = definition.fields
+  assert.deepEqual(field.discountTiers.map(({ min }) => min), [21, 32])
+  for (const [count, percent, groupPrice] of [[20, 0, 140000], [21, 3, 142590], [31, 3, 210490], [32, 5, 212800]]) {
+    assert.deepEqual(previewPartyParticipantPricing(field, String(count)), { count, discountPercent: percent, rate: 7000, total: groupPrice })
+    const result = calculatePartyServiceConfiguration({ price: 2500, duration: 60, configuration: definition }, {
+      values: { 'group-size': String(count), extras: ['tape'] },
+    })
+    assert.equal(result.unitPrice, groupPrice + 10)
+    assert.equal(result.durationMinutes, 60)
+    assert.deepEqual(result.details, [`Количество участников: ${count} чел.`, 'Комплектация: Лента'])
+  }
+})
+
+test('participant pricing keeps fractional kopecks until the whole service has been calculated', () => {
+  const definition = normalizePartyServiceConfiguration({ fields: [
+    { ...participantPricing, pricePerParticipant: '0,01', discountTiers: [{ min: 1, percent: '50,00' }] },
+    { ...customFields[0], pricePerUnit: '0,01' },
+  ] })
+  assert.equal(previewPartyParticipantPricing(definition.fields[0], 3).total, 0.02)
+  assert.equal(calculatePartyServiceConfiguration({ configuration: definition }, {
+    values: { 'group-size': 3, area: 0.5 },
+  }).unitPrice, 0.02)
+})
+
+test('validates participant discount rules and redacts prices while preserving the field for order input', () => {
+  const normalize = (overrides) => normalizePartyServiceConfiguration({ fields: [{ ...participantPricing, ...overrides }] })
+  assert.throws(() => normalize({ pricePerParticipant: '' }), /цену за участника/)
+  assert.throws(() => normalize({ discountTiers: [{ min: 21, percent: -1 }] }), /Скидка/)
+  assert.throws(() => normalize({ discountTiers: [{ min: 21, percent: 100.01 }] }), /Скидка/)
+  assert.throws(() => normalize({ discountTiers: [{ min: 21, percent: 1.001 }] }), /Скидка/)
+  assert.throws(() => normalize({ discountTiers: [{ min: 21, percent: 2 }, { min: 21, percent: 3 }] }), /один порог/)
+  assert.throws(() => normalize({ discountTiers: [{ min: 21.5, percent: 2 }] }), /целое число участников/)
+  assert.throws(() => normalizePartyServiceConfiguration({ fields: [participantPricing, customFields[1]] }), /Только один/)
+
+  const masked = redactPartyServiceConfigurationPrices(normalize())
+  assert.deepEqual(masked.fields[0], {
+    id: 'group-size', title: 'Количество участников', type: 'participantPricing', required: true,
+    unit: 'чел.', allowDecimal: false, min: 1,
+  })
+  assert.equal(previewPartyParticipantPricing(masked.fields[0], 32), null)
+  const service = { configuration: masked, duration: 90 }
+  const calculate = (count) => calculatePartyServiceConfiguration(service, { values: { 'group-size': count } })
+  assert.equal(calculate(32).durationMinutes, 90)
+  assert.equal(calculate(32).unitPrice, 0)
+  for (const count of ['', 0, 32.5, 100001]) assert.throws(() => calculate(count), { field: 'values.group-size' })
 })

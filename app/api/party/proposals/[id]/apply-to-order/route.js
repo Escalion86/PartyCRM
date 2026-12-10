@@ -52,7 +52,8 @@ export async function POST(req, { params }) {
     } : {}
     const order = await Orders.findOneAndUpdate(
       { _id: current._id, tenantId: context.tenantId, ...revisionFilter, ...publicationFilter },
-      { $set: { orderItems: application.orderItems, agreedProposal: application.agreedProposal, servicesIds, serviceTitle: application.serviceTitle, contractAmount: application.contractAmount, 'clientPayment.totalAmount': application.contractAmount, ...(published ? { 'proposalPublication.lockedAt': appliedAt } : {}) }, $inc: { commercialRevision: 1 } },
+      { $set: { orderItems: application.orderItems, agreedProposal: application.agreedProposal, servicesIds, serviceTitle: application.serviceTitle, contractAmount: application.contractAmount, 'clientPayment.totalAmount': application.contractAmount, ...(published ? { 'proposalPublication.lockedAt': appliedAt } : {}) },
+        ...(current.servicePackages?.length ? { $unset: { servicePackages: 1 } } : {}), $inc: { commercialRevision: 1 } },
       { returnDocument: 'after', runValidators: true }
     ).lean()
     if (!order) return partyError(409, 'partycrm_order_revision_conflict', 'Коммерческие условия заказа уже изменились. Обновите заказ.', 'conflict')

@@ -6,6 +6,7 @@ import { apiJson } from '@helpers/apiClient'
 import { canPartyAccess } from '@helpers/partyRolePermissions'
 import { PartyEventBriefView } from './PartyEventBrief'
 import PartyOrderServiceDetails from './PartyOrderServiceDetails'
+import { PartyOrderPackagesRead } from './PartyOrderPackages'
 import PartyOrderPlacesRead from './PartyOrderPlacesRead'
 import PartyOrderCalendarDetails from './PartyOrderCalendarDetails'
 import { getOrderPaymentState } from '@helpers/partyOrderTransactions'
@@ -89,6 +90,7 @@ export default function PartyOrderReadModal({
   const location = options?.locations?.find(
     (item) => String(item._id) === String(order?.locationId)
   )
+  const serviceItems = order?.orderItems?.length ? order.orderItems : order?.serviceSelections || []
   const payment = order
     ? getOrderPaymentState({
         contractAmount: order.contractAmount,
@@ -208,14 +210,13 @@ export default function PartyOrderReadModal({
           </dl>
           {order.bookingVersion === 2 && order.places?.length ? (
             <PartyOrderPlacesRead order={order} timeZone={zone} />
-          ) : order.orderItems?.length ? (
+          ) : serviceItems.length ? (
             <section>
               <h2 className="mb-2 font-semibold">Услуги</h2>
-              <ul className="divide-y divide-slate-100">
-                {order.orderItems.map((item, index) => (
+              <PartyOrderPackagesRead items={serviceItems} packages={order.servicePackages} renderLine={(item, index) => (
                   <li
                     className="flex min-w-0 items-baseline justify-between gap-3 py-2"
-                    key={`${item.serviceId}:${index}`}
+                    key={item.lineId || `${item.serviceId}:${index}`}
                   >
                     <div className="min-w-0 [overflow-wrap:anywhere]">
                       {item.title} × {item.quantity}
@@ -224,25 +225,11 @@ export default function PartyOrderReadModal({
                         : ''}
                       <PartyOrderServiceDetails item={item} />
                     </div>
-                    <span className="shrink-0 tabular-nums">
+                    {item.total != null && <span className="shrink-0 tabular-nums">
                       {money(item.total)}
-                    </span>
+                    </span>}
                   </li>
-                ))}
-              </ul>
-            </section>
-          ) : order.serviceSelections?.length ? (
-            <section>
-              <h2 className="mb-2 font-semibold">Услуги</h2>
-              <ul className="divide-y divide-slate-100">
-                {order.serviceSelections.map((item) => (
-                  <li key={item.serviceId} className="py-2 [overflow-wrap:anywhere]">
-                    {item.title} × {item.quantity}
-                    {item.durationMinutes ? ` · ${item.durationMinutes * item.quantity} мин` : ''}
-                    <PartyOrderServiceDetails item={item} />
-                  </li>
-                ))}
-              </ul>
+              )} />
             </section>
           ) : order.serviceTitle ? (
             <p className="[overflow-wrap:anywhere]">{order.serviceTitle}</p>

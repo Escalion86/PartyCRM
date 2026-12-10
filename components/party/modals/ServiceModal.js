@@ -39,6 +39,7 @@ export function ServiceCreateModal({
   const setSharedServiceGroups = useSetAtom(serviceGroupsAtom)
   const serviceGroups = controlledServiceGroups ?? sharedServiceGroups
   const setServiceGroups = setControlledServiceGroups ?? setSharedServiceGroups
+  const isPricedPerParticipant = serviceDraft.configuration?.fields?.some(({ type }) => type === 'participantPricing')
   const [groupModalOpen, setGroupModalOpen] = useState(false)
   const [parameterModalOpen, setParameterModalOpen] = useState(false)
   const [groupDraft, setGroupDraft] = useState({ title: '', order: 0 })
@@ -186,15 +187,17 @@ export function ServiceCreateModal({
             fullWidth
             tone="party"
           />
-          <Input
-            label={serviceDraft.configuration ? 'Базовая цена, ₽' : 'Цена, ₽'}
-            type="number"
-            value={serviceDraft.price || ''}
-            onChange={handleChange('price')}
-            step={1000}
-            fullWidth
-            tone="party"
-          />
+          {!isPricedPerParticipant && (
+            <Input
+              label={serviceDraft.configuration ? 'Базовая цена, ₽' : 'Цена, ₽'}
+              type="number"
+              value={serviceDraft.price || ''}
+              onChange={handleChange('price')}
+              step={1000}
+              fullWidth
+              tone="party"
+            />
+          )}
           <PartyServiceConfigurationEditor
             value={serviceDraft.configuration}
             onChange={handleChange('configuration')}

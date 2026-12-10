@@ -242,6 +242,9 @@ const partyOrderItemSchema = new Schema(
   {
     serviceId: { type: Schema.Types.ObjectId, ref: 'Service', default: null },
     lineId: { type: String, maxlength: 64, default: undefined },
+    packageInstanceId: { type: String, maxlength: 64, default: undefined },
+    packageEntryId: { type: String, maxlength: 64, default: undefined },
+    detachedFieldIds: { type: [String], default: undefined },
     placeId: { type: String, maxlength: 64, default: undefined },
     eventDate: { type: Date, default: undefined },
     dateEnd: { type: Date, default: undefined },
@@ -260,6 +263,17 @@ const partyOrderItemSchema = new Schema(
   { _id: false, minimize: false }
 )
 
+const partyOrderServicePackageSchema = new Schema(
+  {
+    id: { type: String, maxlength: 64, required: true },
+    packageId: { type: String, maxlength: 24, required: true },
+    version: { type: Number, min: 1, required: true },
+    definition: { type: Schema.Types.Mixed, required: true },
+    values: { type: Schema.Types.Mixed, required: true },
+  },
+  { _id: false, minimize: false }
+)
+
 const partyOrderPlaceSchema = new Schema(
   {
     id: { type: String, required: true, maxlength: 64 },
@@ -272,6 +286,7 @@ const partyOrderPlaceSchema = new Schema(
     dateEnd: { type: Date, default: null },
     durationMinutes: { type: Number, default: 0, min: 0, max: 10080 },
     rental: { type: new Schema({ startsAt: Date, endsAt: Date }, { _id: false }), default: null },
+    servicePackages: { type: [partyOrderServicePackageSchema], default: undefined },
     pricingSnapshot: { type: Schema.Types.Mixed, default: null },
     locationConfiguration: { type: Schema.Types.Mixed, default: null },
   },
@@ -326,6 +341,7 @@ const partyOrdersSchema = {
   orderTypeId: { type: Schema.Types.ObjectId, default: null, index: true },
   orderTypeSnapshot: { type: String, default: '', maxlength: 180 },
   bookingVersion: { type: Number, default: 0 },
+  servicePackages: { type: [partyOrderServicePackageSchema], default: undefined },
   places: { type: [partyOrderPlaceSchema], default: undefined },
   hasPaymentExpectations: { type: Boolean, default: false },
   rental: { type: new Schema({ startsAt: Date, endsAt: Date }, { _id: false }), default: null },

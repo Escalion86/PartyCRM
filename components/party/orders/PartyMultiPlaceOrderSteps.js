@@ -9,10 +9,12 @@ import partyTheme from '@components/party/PartyCompanyTheme.module.css'
 import { calculatePartyServiceConfiguration } from '@helpers/partyServiceConfiguration'
 import { isPartyServiceAvailable } from '@helpers/partyOrderBooking'
 import { emptyPartyOrderServiceParameters } from '@helpers/partyOrderServicePreview'
+import { partyOrderPackageFieldLinks } from '@helpers/partyOrderServicePackages'
 import { partyDateAtTime, partyZonedParts } from '@helpers/partyWorkingSchedule'
 import { partyOrderPlaceAt } from '@helpers/partyMultiPlaceOrderDraft'
 import PartyOrderAvailabilityPicker from './PartyOrderAvailabilityPicker'
 import PartyOrderServiceParameters from './PartyOrderServiceParameters'
+import { PartyOrderPackageList } from './PartyOrderPackages'
 
 const input = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 aria-invalid:border-red-700 sm:text-sm'
 const button = 'min-h-11 cursor-pointer rounded-lg border border-sky-200 px-3 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-50'
@@ -101,7 +103,7 @@ export function PartyMultiPlaceSelection({ previews, locations, onAdd, onRemove,
   )
 }
 
-export function PartyMultiPlaceServices({ previews, services, orderTypeId, update, canEdit, canPrice, canManageCatalog, onOpenService, showErrors }) {
+export function PartyMultiPlaceServices({ previews, services, orderTypeId, update, canEdit, canPrice, canManageCatalog, onOpenService, onOpenPackage, showErrors }) {
   return previews.map(({ place, title, lines, duration }) => {
     const changeLine = (lineId, patch) => update(place.id, {
       serviceSelections: place.serviceSelections.map((item) => item.lineId === lineId ? { ...item, ...patch } : item),
@@ -128,8 +130,12 @@ export function PartyMultiPlaceServices({ previews, services, orderTypeId, updat
             </button>
           )}
         </div>
-        {lines.length > 0 && <ul className="divide-y divide-slate-200" aria-label={`Услуги — ${title}`}>
-          {lines.map(({ item, selection, service, configuration, parameters, error, unavailable, quantityInvalid }) => (
+        {lines.length > 0 && <PartyOrderPackageList instances={place.servicePackages} lines={lines} label={`Услуги — ${title}`} listClassName="space-y-2"
+          showErrors={showErrors}
+          onChangeValues={canEdit ? (packageId, values) => update(place.id, {
+            servicePackages: place.servicePackages.map((instance) => instance.id === packageId ? { ...instance, values } : instance),
+          }) : undefined}
+          renderLine={({ item, selection, service, configuration, parameters, error, unavailable, quantityInvalid }, index, instance) => (
             <li key={selection.lineId} className="min-w-0 space-y-2 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 text-sm">
@@ -149,10 +155,10 @@ export function PartyMultiPlaceServices({ previews, services, orderTypeId, updat
               {unavailable && <p className="text-sm text-red-800">Услуга недоступна для выбранного места.</p>}
               {quantityInvalid && <p className="text-sm text-red-800">Проверьте число выполнений.</p>}
               {configuration && <PartyOrderServiceParameters title={item.title} configuration={configuration} parameters={parameters} error={error} showError={showErrors} canEdit={canEdit} canPrice={canPrice}
+                fieldLinks={partyOrderPackageFieldLinks(selection, instance, parameters, (patch) => changeLine(selection.lineId, patch))}
                 onChange={(value) => changeLine(selection.lineId, { parameters: value })} />}
             </li>
-          ))}
-        </ul>}
+          )} />}
         {canEdit && (
           <div className="flex flex-wrap items-end gap-2">
             {available.length > 0 && <label className="min-w-0 flex-1 text-sm">
@@ -162,6 +168,8 @@ export function PartyMultiPlaceServices({ previews, services, orderTypeId, updat
                 {available.map((item) => <option key={String(item._id)} value={String(item._id)}>{item.title}</option>)}
               </select>
             </label>}
+            {onOpenPackage && place.locationId && <button className={button} type="button" aria-haspopup="dialog"
+              aria-label={`Добавить пакет — ${title}`} onClick={() => onOpenPackage(place.id)}>Добавить пакет</button>}
           </div>
         )}
         {lines.length === 0 && available.length === 0 && <p className="text-sm text-slate-600">Подходящих услуг для этого места нет.</p>}

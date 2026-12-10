@@ -23,20 +23,42 @@ const validLegacyServiceParameters = (parameters) =>
   Object.entries(parameters.optionIds).every(([groupId, optionId]) => isOptionId(groupId) && isOptionId(optionId))
 const validServiceParameters = (parameters) => record(parameters) &&
   (Object.hasOwn(parameters, 'values') ? validCustomServiceValues(parameters.values) : validLegacyServiceParameters(parameters))
+const validPresetParameters = (parameters) => record(parameters) && validServiceParameters(
+  Object.hasOwn(parameters, 'values') ? parameters : { participants: '', addonIds: [], optionIds: {}, ...parameters }
+)
+const validPackageDefinition = (definition) => record(definition) && typeof definition.title === 'string' &&
+  Array.isArray(definition.variables) && definition.variables.length <= 20 && definition.variables.every((variable) =>
+    record(variable) && isOptionId(variable.id) && typeof variable.title === 'string' && typeof variable.unit === 'string' &&
+    typeof variable.allowDecimal === 'boolean' && ['min', 'max', 'defaultValue'].every((key) => variable[key] == null || numericInput(variable[key]))) &&
+  Array.isArray(definition.entries) && definition.entries.length > 0 && definition.entries.length <= 20 &&
+  definition.entries.every((entry) => record(entry) && isOptionId(entry.id) && isOptionId(entry.serviceId) &&
+    numericInput(entry.quantity) && (entry.parameters === undefined || validPresetParameters(entry.parameters)) &&
+    Array.isArray(entry.bindings) && entry.bindings.length <= 60 && entry.bindings.every((binding) =>
+      record(binding) && isOptionId(binding.fieldId) && isOptionId(binding.variableId)))
+const validPackageDrafts = (packages) => packages === undefined || (Array.isArray(packages) && packages.length <= 100 &&
+  packages.every((item) => record(item) && isOptionId(item.id) && isOptionId(item.packageId) &&
+    Number.isSafeInteger(item.version) && item.version > 0 && validPackageDefinition(item.definition) && record(item.values) &&
+    Object.keys(item.values).length <= 20 && Object.entries(item.values).every(([id, value]) => isOptionId(id) &&
+      (value === null || numericInput(value)))))
+const validPackageLine = (item) => item.packageInstanceId === undefined || (isOptionId(item.lineId) &&
+  isOptionId(item.packageInstanceId) && isOptionId(item.packageEntryId) && Array.isArray(item.detachedFieldIds ?? []) &&
+  (item.detachedFieldIds || []).length <= 60 && (item.detachedFieldIds || []).every(isOptionId))
 const validRental = (rental) => rental === null || (record(rental) && ['startsAt', 'endsAt'].every((key) => typeof rental[key] === 'string'))
 const validPlaceDraft = (place) => record(place) && isOptionId(place.id) && typeof place.locationId === 'string' &&
   typeof place.eventDate === 'string' && validRental(place.rental) && (place.rentalMinutes === null || numericInput(place.rentalMinutes)) && numericInput(place.guestCount) &&
   record(place.parameters) && Object.keys(place.parameters).every((key) => ['hourlyRate', 'extras'].includes(key) && validServiceParameters(place.parameters[key])) &&
+  validPackageDrafts(place.servicePackages) &&
   Array.isArray(place.serviceSelections) && place.serviceSelections.length <= 500 &&
   place.serviceSelections.every((item) => record(item) && isOptionId(item.lineId) && typeof item.serviceId === 'string' &&
-    numericInput(item.quantity) && (item.parameters === undefined || validServiceParameters(item.parameters)))
+    validPackageLine(item) && numericInput(item.quantity) && (item.parameters === undefined || validServiceParameters(item.parameters)))
 const validDraft = (draft) => record(draft) &&
   ['orderTypeId', 'locationId', 'customAddress', 'eventDate', 'clientId'].every((key) => typeof draft[key] === 'string') &&
   (draft.clientAddress === undefined || (record(draft.clientAddress) && ['town', 'street', 'house', 'room', 'comment'].every((key) => typeof draft.clientAddress[key] === 'string'))) &&
   (draft.adminComment === undefined || typeof draft.adminComment === 'string') &&
   ['company_location', 'client_address'].includes(draft.placeType) &&
+  validPackageDrafts(draft.servicePackages) &&
   Array.isArray(draft.serviceSelections) && draft.serviceSelections.length <= 500 &&
-  draft.serviceSelections.every((item) => record(item) && typeof item.serviceId === 'string' && numericInput(item.quantity) &&
+  draft.serviceSelections.every((item) => record(item) && typeof item.serviceId === 'string' && validPackageLine(item) && numericInput(item.quantity) &&
     (item.parameters === undefined || validServiceParameters(item.parameters))) &&
   (draft.places == null || (Array.isArray(draft.places) && draft.places.length <= 10 && draft.places.every(validPlaceDraft))) &&
   record(draft.eventBrief) && record(draft.discount) && ['amount', 'percent'].includes(draft.discount.type) && numericInput(draft.discount.value) &&

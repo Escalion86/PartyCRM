@@ -1,11 +1,12 @@
 import { calculatePartyServiceConfiguration } from './partyServiceConfiguration.js'
+import { resolvePartyServicePackageSelection } from './partyServicePackages.js'
 
 export const emptyPartyOrderServiceParameters = (configuration) =>
   Array.isArray(configuration?.fields)
     ? { values: {} }
     : { participants: '', addonIds: [], optionIds: {} }
 
-export const previewPartyOrderService = (service, prior, selection) => {
+export const previewPartyOrderService = (service, prior, selection, servicePackages = []) => {
   const saved = prior?.serviceConfiguration
   const configuration = saved?.definition ?? ((!prior || selection.parameters) ? service?.configuration : null)
   const parameters = selection.parameters ?? saved?.parameters
@@ -34,16 +35,20 @@ export const previewPartyOrderService = (service, prior, selection) => {
     duration: saved.baseDuration ?? 0,
   } : service
 
+  let effectiveInput = input
   try {
-    const result = calculatePartyServiceConfiguration(pricedService, input)
+    effectiveInput = selection.packageInstanceId
+      ? resolvePartyServicePackageSelection({ ...selection, parameters: input }, servicePackages, configuration).parameters
+      : input
+    const result = calculatePartyServiceConfiguration(pricedService, effectiveInput)
     return {
       item: { ...item, unitPrice: result.unitPrice, durationMinutes: result.durationMinutes },
       configuration,
-      parameters: input,
+      parameters: effectiveInput,
       normalizedParameters: result.parameters,
       error: null,
     }
   } catch (error) {
-    return { item, configuration, parameters: input, error }
+    return { item, configuration, parameters: effectiveInput, error }
   }
 }

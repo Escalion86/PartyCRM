@@ -10,6 +10,8 @@ import { compileFunction } from 'node:vm'
 import mongoose, { Schema, Types } from 'mongoose'
 import * as booking from '../helpers/partyOrderBooking.js'
 import * as serviceConfiguration from '../helpers/partyServiceConfiguration.js'
+import * as orderServicePackages from '../server/partyOrderServicePackages.js'
+import { normalizePartyServicePackage } from '../helpers/partyServicePackages.js'
 import * as multiPlace from '../helpers/partyMultiPlaceBooking.js'
 import { formatAddressPoolShort } from '../helpers/addressPool.js'
 import * as schedules from '../helpers/partyWorkingSchedule.js'
@@ -140,6 +142,7 @@ try {
     'partyOrdersSchema',
     'partyServicesSchema',
     'partyServiceGroupsSchema',
+    'partyServicePackagesSchema',
     'partyStaffSchema',
     'partyTransactionsSchema',
     'partyOrderTypesSchema',
@@ -158,7 +161,7 @@ try {
   const getters = await compile(
     'server/partyModels.js',
     { ...base, ...schemas },
-    '{getPartyCompanyModel,getPartyClientModel,getPartyLocationModel,getPartyOrderModel,getPartyServiceModel,getPartyServiceGroupModel,getPartyStaffModel,getPartyTransactionModel,getPartyOrderTypeModel,getPartyPaymentExpectationModel,getPartyProposalModel}'
+    '{getPartyCompanyModel,getPartyClientModel,getPartyLocationModel,getPartyOrderModel,getPartyServiceModel,getPartyServiceGroupModel,getPartyServicePackageModel,getPartyStaffModel,getPartyTransactionModel,getPartyOrderTypeModel,getPartyPaymentExpectationModel,getPartyProposalModel}'
   )
   const models = Object.fromEntries(
     await Promise.all(
@@ -282,6 +285,7 @@ try {
       ...booking,
       ...schedules,
       ...serviceConfiguration,
+      ...orderServicePackages,
       ...permissions,
       ...multiPlace,
       formatAddressPoolShort,
@@ -725,6 +729,72 @@ try {
       assert.equal(updated.dateEnd.toISOString(), at('12:30'))
       assert.equal(updated.orderItems[0].serviceConfiguration.basePrice, 1000)
       assert.deepEqual(updated.orderItems[0].serviceConfiguration.parameters, regular)
+    }
+  )
+  await check(
+    'package input drives linked services, applies the group discount, and survives saved edits and venue conversion',
+    async () => {
+      const guestGames = await Services.create({
+        tenantId, title: 'Игра на участников', price: 7000, duration: 30,
+        configuration: serviceConfiguration.normalizePartyServiceConfiguration({ fields: [{
+          type: 'participantPricing', id: 'players', title: 'Участники', pricePerParticipant: 7000,
+          discountTiers: [{ min: 21, percent: 3 }, { min: 32, percent: 5 }],
+        }] }),
+      })
+      const workshop = await Services.create({
+        tenantId, title: 'Мастер-класс', price: 0, duration: 30,
+        configuration: serviceConfiguration.normalizePartyServiceConfiguration({ fields: [{
+          type: 'number', id: 'kits', title: 'Наборы', unit: 'шт.', required: true, min: 1, pricePerUnit: 100,
+        }] }),
+      })
+      const chosen = [guestGames, workshop]
+      const definition = normalizePartyServicePackage({
+        title: 'Игра и мастер-класс', variables: [{ id: 'guests', title: 'Гости', min: 1 }],
+        entries: chosen.map((item, index) => ({
+          id: `entry-${index}`, serviceId: String(item._id), quantity: 1,
+          bindings: [{ variableId: 'guests', fieldId: index ? 'kits' : 'players' }],
+        })),
+      }, new Map(chosen.map((item) => [String(item._id), item.toObject()])))
+      const Packages = models.getPartyServicePackageModel
+      const template = await Packages.create({ tenantId, ...definition })
+      const foreign = await Packages.create({ tenantId: foreignTenantId, ...definition })
+      const instance = { id: 'package-a', packageId: String(template._id), version: 1, values: { guests: 32 } }
+      const selections = definition.entries.map(({ id, serviceId, quantity }) => ({
+        lineId: `line-${id}`, serviceId, quantity, packageInstanceId: instance.id, packageEntryId: id,
+        parameters: { values: {} },
+      }))
+      const payload = { ...emptyPayload, placeType: 'client_address', locationId: null }
+      const body = { bookingVersion: 1, serviceSelections: selections, servicePackages: [instance] }
+      const attempt = (overrides) => prepare({ context, payload, body: { ...body, ...overrides } })
+      await assert.rejects(attempt({ servicePackages: [{ ...instance, version: 2 }] }), { status: 409 })
+      await assert.rejects(attempt({ servicePackages: [{ ...instance, packageId: String(foreign._id) }] }), { status: 400 })
+      await assert.rejects(attempt({ serviceSelections: [{ ...selections[0], packageEntryId: 'absent' }] }), { status: 400 })
+      const prepared = await attempt({ serviceSelections: [
+        { ...selections[0], parameters: { values: { players: 1 } } }, selections[1],
+      ], servicePackages: [{ ...instance, definition: { title: 'Непроверенный шаблон' } }] })
+      assert.equal(prepared.contractAmount, 216000)
+      assert.equal(prepared.servicePackages[0].definition.title, definition.title)
+      assert.deepEqual(prepared.orderItems.map(({ serviceConfiguration }) => serviceConfiguration.parameters.values), [{ players: 32 }, { kits: 32 }])
+      const saved = await Orders.create({ tenantId, ...prepared })
+      const previous = await Orders.findById(saved._id).lean()
+      assert.equal(previous.orderItems[1].packageInstanceId, instance.id)
+      assert.equal(previous.servicePackages[0].values.guests, 32)
+      await Packages.updateOne({ _id: template._id, tenantId }, { $set: { status: 'archived' }, $inc: { version: 1 } })
+      const modified = await prepare({ context, previous, payload: previous, body: {
+        ...body, servicePackages: [{ ...instance, values: { guests: 21 } }],
+        serviceSelections: [selections[0], { ...selections[1], detachedFieldIds: ['kits'], parameters: { values: { kits: 20 } } }],
+      } })
+      assert.equal(modified.contractAmount, 144590)
+      assert.deepEqual(modified.orderItems[1].detachedFieldIds, ['kits'])
+      const place = { id: 'hall', locationId: String(location._id), serviceSelections: selections, servicePackages: [instance] }
+      const converted = await prepare({ context, previous, payload: previous, body: { bookingVersion: 2, places: [place] } })
+      assert.deepEqual(converted.servicePackages, [])
+      assert.equal(converted.places[0].servicePackages[0].values.guests, 32)
+      assert.equal(converted.contractAmount, prepared.contractAmount)
+      const convertedSaved = await Orders.findOneAndUpdate({ tenantId, _id: saved._id }, { $set: converted }, { returnDocument: 'after' }).lean()
+      assert.equal(convertedSaved.places[0].servicePackages[0].id, instance.id)
+      assert.equal(convertedSaved.orderItems[0].placeId, place.id)
+      await Orders.deleteOne({ tenantId, _id: saved._id })
     }
   )
   await check(

@@ -2,6 +2,7 @@ import {
   getPartyClientModel,
   getPartyLocationModel,
   getPartyServiceModel,
+  getPartyServicePackageModel,
   getPartyOrderTypeModel,
 } from './partyModels'
 import {
@@ -33,6 +34,7 @@ import { canEditPartyOrderPlaces, canPartyAccess } from '../helpers/partyRolePer
 import { parsePartyIsoDate } from '../helpers/partyIsoDate.js'
 import { calculatePartyMultiPlaceTotal, calculatePartyPlaceBooking } from '../helpers/partyMultiPlaceBooking.js'
 import { formatAddressPoolShort } from '../helpers/addressPool.js'
+import { bookingPackageLink, preparePartyBookingServicePackages } from './partyOrderServicePackages.js'
 
 const changed = (body, field) => Object.hasOwn(body, field)
 
@@ -101,6 +103,20 @@ const buildServiceItem = ({ service, selection, prior, order, sameContext }) => 
 
 const hasConfiguredService = (order) =>
   (order?.orderItems || []).some((item) => item.serviceConfiguration)
+const loadServicePackageTemplates = async (tenantId, ids) => {
+  const Packages = await getPartyServicePackageModel()
+  return Packages.find({ tenantId, status: 'active', _id: { $in: ids } })
+    .select('title variables entries version').lean()
+}
+const buildSelectedServiceItem = (options) => {
+  const item = buildServiceItem(options)
+  const { packageInstanceId: _instance, packageEntryId: _entry, detachedFieldIds: _detached, ...serviceItem } = item
+  return {
+    ...serviceItem,
+    ...(options.selection.packageInstanceId ? { lineId: options.selection.lineId } : {}),
+    ...bookingPackageLink(options.selection),
+  }
+}
 const timestamp = (value) => value ? +new Date(value) : null
 const objectIdPattern = /^[a-f\d]{24}$/i
 const bookingItemIdPattern = /^[A-Za-z0-9_-]{1,64}$/
@@ -109,7 +125,7 @@ const sameId = (left, right) => String(left || '') === String(right || '')
 
 const managedMultiPlaceFields = [
   'placeType', 'locationId', 'customAddress', 'clientAddress', 'eventDate',
-  'dateEnd', 'durationMinutes', 'rental', 'serviceSelections', 'servicesIds',
+  'dateEnd', 'durationMinutes', 'rental', 'serviceSelections', 'servicePackages', 'servicesIds',
   'serviceTitle', 'orderItems', 'contractAmount',
 ]
 
@@ -176,17 +192,18 @@ const checkPlaceWorkingHours = ({ place, location, context }) => {
     partyBookingFailure(`Аренда площадки «${location.title}» с учётом подготовки и уборки выходит за рабочий график`)
 }
 
+const findPlacePrior = (previous, place, selection) => (previous?.orderItems || []).find((item) =>
+  sameId(item.serviceId, selection.serviceId.toLowerCase()) &&
+  (previous?.bookingVersion === 2 ? item.lineId === selection.lineId
+    : sameId(previous?.locationId, place.locationId)))
+
 const activePlaceItems = ({ selections, services, previous, previousPlace, place, sameType }) => {
   const legacyPlace = previous?.bookingVersion !== 2 && sameId(previous?.locationId, place.locationId)
-  const oldItems = previous?.orderItems || []
   return selections.map((selection) => {
     const service = services.get(selection.serviceId.toLowerCase())
-    const prior = oldItems.find((item) =>
-      sameId(item.serviceId, selection.serviceId.toLowerCase()) &&
-      (legacyPlace || item.lineId === selection.lineId)
-    )
+    const prior = findPlacePrior(previous, place, selection)
     return {
-      ...buildServiceItem({
+      ...buildSelectedServiceItem({
         service,
         selection,
         prior,
@@ -249,7 +266,17 @@ const prepareMultiPlaceBooking = async ({ context, body, result, previous }) => 
     const locations = new Map(locationRows.map((row) => [String(row._id), row]))
     const services = new Map(serviceRows.map((row) => [String(row._id), row]))
     const oldPlaces = new Map((previous?.places || []).map((place) => [place.id, place]))
-    places = input.map((entry) => {
+    const packageScopes = await preparePartyBookingServicePackages({
+      scopes: input.map((entry, index) => ({
+        packages: entry.servicePackages,
+        previousPackages: oldPlaces.get(entry.id)?.servicePackages || (!isExisting && index === 0 ? previous?.servicePackages : undefined),
+        selections: entry.serviceSelections,
+        findPrior: (selection) => findPlacePrior(previous, entry, selection),
+      })),
+      services,
+      loadTemplates: (ids) => loadServicePackageTemplates(context.tenantId, ids),
+    })
+    places = input.map((entry, index) => {
       const location = locations.get(entry.locationId.toLowerCase())
       if (!location) partyBookingFailure('Одна из площадок недоступна для бронирования')
       const guestCount = entry.guestCount == null || entry.guestCount === '' ? null : Number(entry.guestCount)
@@ -262,6 +289,7 @@ const prepareMultiPlaceBooking = async ({ context, body, result, previous }) => 
       if (!rental && start)
         partyBookingFailure(`Для площадки «${location.title}» укажите интервал аренды`)
       const previousPlace = oldPlaces.get(entry.id)
+      const { selections, packages } = packageScopes[index]
       const place = {
         id: entry.id,
         locationId: location._id,
@@ -270,9 +298,10 @@ const prepareMultiPlaceBooking = async ({ context, body, result, previous }) => 
         timeZone: context.company.settings?.timeZone || 'Asia/Krasnoyarsk',
         guestCount,
         rental,
+        ...(packages.length ? { servicePackages: packages } : {}),
       }
       const items = activePlaceItems({
-        selections: entry.serviceSelections, services, previous, previousPlace,
+        selections, services, previous, previousPlace,
         place: { ...place, placeType: 'company_location', orderTypeId: result.orderTypeId },
         sameType: sameId(previous?.orderTypeId, result.orderTypeId),
       })
@@ -324,6 +353,7 @@ const prepareMultiPlaceBooking = async ({ context, body, result, previous }) => 
     bookingVersion: 2,
     places,
     orderItems,
+    ...(previous?.servicePackages?.length ? { servicePackages: [] } : {}),
     placeType: 'company_location',
     locationId: places[0].locationId,
     rental: places[0].rental,
@@ -407,6 +437,7 @@ export const preparePartyOrderBooking = async ({
   const bookingFields = [
     'orderTypeId',
     'serviceSelections',
+    'servicePackages',
     'servicesIds',
     'rental',
     'discount',
@@ -432,6 +463,7 @@ export const preparePartyOrderBooking = async ({
     'rental',
     'discount',
     'pricingSnapshot',
+    'servicePackages',
   ]) {
     if (previous && Object.hasOwn(previous, field))
       result[field] = previous[field]
@@ -444,7 +476,7 @@ export const preparePartyOrderBooking = async ({
     return result
   }
   result.bookingVersion = multiPlace ? 2 : 1
-  if (hasConfiguredService(previous)) {
+  if (hasConfiguredService(previous) || previous?.servicePackages?.length) {
     // The generic payload accepts legacy order items. A configured line is
     // changed through selections only, using its original rules.
     result.orderItems = previous.orderItems
@@ -523,7 +555,7 @@ export const preparePartyOrderBooking = async ({
   } else if (recalculate) {
     if (!changed(body, 'serviceSelections') && changed(body, 'servicesIds') && !Array.isArray(body.servicesIds))
       partyBookingFailure('Проверьте выбранные услуги')
-    const selections = changed(body, 'serviceSelections')
+    const requestedSelections = changed(body, 'serviceSelections')
       ? body.serviceSelections
       : changed(body, 'servicesIds')
         ? body.servicesIds.map((serviceId) => ({
@@ -538,16 +570,18 @@ export const preparePartyOrderBooking = async ({
             .map((item) => ({
               serviceId: String(item.serviceId),
               quantity: item.quantity,
+              ...(item.lineId ? { lineId: item.lineId } : {}),
+              ...bookingPackageLink(item),
             }))
     if (
-      !Array.isArray(selections) ||
-      selections.length > 200 ||
-      selections.some(
+      !Array.isArray(requestedSelections) ||
+      requestedSelections.length > 200 ||
+      requestedSelections.some(
         (item) => !/^[a-f\d]{24}$/i.test(String(item?.serviceId || ''))
       )
     )
       partyBookingFailure('Проверьте выбранные услуги')
-    const ids = selections.map((item) => String(item.serviceId))
+    const ids = requestedSelections.map((item) => String(item.serviceId).toLowerCase())
     if (new Set(ids).size !== ids.length)
       partyBookingFailure('Укажите услугу одной строкой с нужным количеством')
     const Services = await getPartyServiceModel()
@@ -560,18 +594,29 @@ export const preparePartyOrderBooking = async ({
     const byId = new Map(
       services.map((service) => [String(service._id), service])
     )
+    const lines = requestedSelections.filter(({ lineId }) => lineId !== undefined)
+    if (lines.some(({ lineId }) => typeof lineId !== 'string' || !bookingItemIdPattern.test(lineId)) ||
+        new Set(lines.map(({ lineId }) => lineId)).size !== lines.length)
+      partyBookingFailure('Проверьте выбранные позиции услуг')
+    const findPrior = (selection) => (previous?.orderItems || []).find(
+      (item) => String(item.serviceId) === String(selection.serviceId).toLowerCase()
+    )
+    const [{ selections, packages }] = await preparePartyBookingServicePackages({
+      scopes: [{ packages: body.servicePackages, previousPackages: previous?.servicePackages, selections: requestedSelections, findPrior }],
+      services: byId,
+      loadTemplates: (packageIds) => loadServicePackageTemplates(context.tenantId, packageIds),
+    })
+    if (packages.length || previous?.servicePackages?.length) result.servicePackages = packages
     const sameContext =
       previous &&
       String(previous.orderTypeId) === String(result.orderTypeId) &&
       previous.placeType === result.placeType &&
       String(previous.locationId) === String(result.locationId)
     result.orderItems = selections.map((selection) =>
-      buildServiceItem({
-        service: byId.get(String(selection.serviceId)),
+      buildSelectedServiceItem({
+        service: byId.get(String(selection.serviceId).toLowerCase()),
         selection,
-        prior: (previous?.orderItems || []).find(
-          (item) => String(item.serviceId) === String(selection.serviceId)
-        ),
+        prior: findPrior(selection),
         order: result,
         sameContext,
       })
@@ -630,7 +675,8 @@ export const preparePartyOrderBooking = async ({
     result.durationMinutes =
       calculation.durationMinutes ||
       (result.rental ? calculation.rentalMinutes : 60)
-    const includesConfiguration = hasConfiguredService(result) || hasConfiguredService(previous)
+    const includesConfiguration = hasConfiguredService(result) || hasConfiguredService(previous) ||
+      packages.length > 0 || previous?.servicePackages?.length > 0
     if (result.eventDate && (calculation.durationMinutes || (includesConfiguration && !result.rental)))
       result.dateEnd = new Date(
         +new Date(result.eventDate) + result.durationMinutes * 60000

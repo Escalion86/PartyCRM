@@ -27,6 +27,7 @@ import PartyAuditLog from '@components/party/audit/PartyAuditLog'
 import { PartyEventBriefView } from '@components/party/orders/PartyEventBrief'
 import PartyOrderServiceDetails from '@components/party/orders/PartyOrderServiceDetails'
 import PartyOrderPlacesRead from '@components/party/orders/PartyOrderPlacesRead'
+import { PartyOrderPackagesRead } from '@components/party/orders/PartyOrderPackages'
 import PartyOrderCalendarDetails from '@components/party/orders/PartyOrderCalendarDetails'
 import { canPartyAccess } from '@helpers/partyRolePermissions'
 
@@ -507,9 +508,9 @@ export default function OrderViewModal({
         {order?.bookingVersion === 2 ? <PartyOrderPlacesRead order={order} /> : <Section title="Услуги">
           {Array.isArray(order?.orderItems) && order.orderItems.length > 0 ? (
             <div className="grid gap-2">
-              {order.orderItems.map((item, index) => (
-                <div
-                  key={item._id || `${item.serviceId || 'manual'}:${index}`}
+              <PartyOrderPackagesRead items={order.orderItems} packages={order.servicePackages} renderLine={(item, index) => (
+                <li
+                  key={item.lineId || item._id || `${item.serviceId || 'manual'}:${index}`}
                   className="rounded-lg border border-sky-100 bg-sky-50/50 p-3 text-sm"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -531,8 +532,8 @@ export default function OrderViewModal({
                       {item.description}
                     </p>
                   ) : null}
-                </div>
-              ))}
+                </li>
+              )} />
               {order.agreedProposal?.proposalId ? (
                 <div className="text-xs text-emerald-700">
                   <p>
