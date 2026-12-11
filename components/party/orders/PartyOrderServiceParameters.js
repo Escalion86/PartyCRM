@@ -100,7 +100,12 @@ function CustomServiceField({ field, id, value, error, canPrice, canEdit, fieldL
 
   const tiers = field.type === 'ranges' ? field.tiers : []
   const ranges = tiers.map(({ min, max }) => max == null ? `от ${min}` : `${min}–${max}`)
-  const pricing = canPrice && field.type === 'participantPricing' ? previewPartyParticipantPricing(field, value) : null
+  const isParticipantPricing = field.type === 'participantPricing'
+  if (isParticipantPricing && (field.min > 1 || field.max != null)) {
+    const min = numberText(field.min ?? 1)
+    ranges.push(field.max == null ? `от ${min}` : `${min}–${numberText(field.max)}`)
+  }
+  const pricing = canPrice && isParticipantPricing ? previewPartyParticipantPricing(field, value) : null
   const descriptions = [`${id}-unit`, ranges.length ? `${id}-ranges` : '', pricing ? `${id}-pricing` : '',
     fieldLink ? `${id}-package` : '', error ? errorId : ''].filter(Boolean)
 
@@ -115,7 +120,7 @@ function CustomServiceField({ field, id, value, error, canPrice, canEdit, fieldL
         className={input}
         type="number"
         inputMode={field.allowDecimal ? 'decimal' : 'numeric'}
-        min={tiers[0]?.min ?? field.min ?? 0}
+        min={tiers[0]?.min ?? field.min ?? (isParticipantPricing ? 1 : 0)}
         max={tiers.at(-1)?.max ?? field.max ?? 100000}
         step={field.allowDecimal ? '0.01' : 1}
         required={field.required}

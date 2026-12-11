@@ -159,10 +159,13 @@ function ParticipantPricingRules({ draft, change }) {
   let samples = []
   try {
     const { fields: [field] } = normalizePartyServiceConfiguration({ fields: [draft] })
-    const counts = field.discountTiers.length
-      ? field.discountTiers.flatMap(({ min }) => min > 1 ? [min - 1, min] : [min])
-      : [1]
-    samples = [...new Set(counts)].map((count) => previewPartyParticipantPricing(field, count)).filter(Boolean)
+    const counts = [
+      field.min ?? 1,
+      ...field.discountTiers.flatMap(({ min }) => [min - 1, min]),
+      ...(field.max == null ? [] : [field.max]),
+    ]
+    samples = [...new Set(counts)].sort((a, b) => a - b)
+      .map((count) => previewPartyParticipantPricing(field, count)).filter(Boolean)
   } catch {
     // Saving validates incomplete entries. The preview uses complete rules only.
   }
@@ -172,6 +175,12 @@ function ParticipantPricingRules({ draft, change }) {
       <NumberField label="Цена за участника, ₽"
         help="Ставка задаёт базовую стоимость услуги по числу участников. Дополнительные параметры применяются после скидки."
         min={0} step={0.01} required value={draft.pricePerParticipant} onChange={change('pricePerParticipant')} />
+      <div className="grid grid-cols-2 gap-3">
+        <NumberField label="Минимум участников" help="Наименьшее допустимое число участников в заказе. По умолчанию — 1."
+          min={1} max={numericLimit} placeholder="1" value={draft.min} onChange={change('min')} />
+        <NumberField label="Максимум участников" help="Наибольшее допустимое число участников в заказе. Оставьте поле пустым, если ограничение не нужно."
+          min={1} max={numericLimit} value={draft.max} onChange={change('max')} />
+      </div>
       <fieldset className="min-w-0 space-y-2">
         <legend className="text-sm font-semibold text-slate-900">Скидки по числу участников</legend>
         <p className="text-sm text-slate-600">Скидка действует на всех участников с указанного количества включительно. До первого порога действует полная ставка.</p>

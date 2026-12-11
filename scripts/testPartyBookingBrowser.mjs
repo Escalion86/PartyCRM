@@ -375,6 +375,79 @@ export async function runPartyBookingBrowserTest({
       await context.close()
       return
     }
+    if (process.argv.includes('--participant-pricing-only')) {
+      const next = () => dialog.getByRole('button', { name: 'Далее', exact: true }).click()
+      await selectExistingClient()
+      await next()
+      await dialog.getByLabel('Тип заказа', { exact: true }).selectOption(String(type._id))
+      await next()
+      await dialog.getByLabel('Место проведения', { exact: true }).selectOption('company_location')
+      await dialog.getByLabel('Помещение', { exact: true }).selectOption(String(location._id))
+      await next()
+      await page.setViewportSize({ width: 390, height: 844 })
+      await dialog.getByRole('button', { name: 'Новая услуга', exact: true }).click()
+
+      const title = 'Игра со скидками за участников'
+      const editor = page.getByRole('dialog', { name: 'Новая услуга', exact: true })
+      await editor.getByLabel('Название услуги', { exact: true }).fill(title)
+      await editor.getByLabel('Длительность, мин', { exact: true }).fill('60')
+      await editor.getByRole('button', { name: 'Добавить параметр', exact: true }).click()
+      const parameter = page.getByRole('dialog', { name: 'Добавить параметр', exact: true })
+      await parameter.getByRole('button', { name: /^Цена за участника со скидками/ }).click()
+      await parameter.getByRole('spinbutton', { name: 'Цена за участника, ₽', exact: true }).fill('7000')
+      await parameter.getByRole('spinbutton', { name: 'Минимум участников', exact: true }).fill('11')
+      await parameter.getByRole('spinbutton', { name: 'Максимум участников', exact: true }).fill('150')
+      for (const [index, min, discount] of [[1, '21', '3'], [2, '31', '5']]) {
+        await parameter.getByRole('button', { name: 'Добавить порог скидки', exact: true }).click()
+        const tier = parameter.getByRole('group', { name: `Порог скидки ${index}`, exact: true })
+        await tier.getByRole('spinbutton', { name: 'От, чел.', exact: true }).fill(min)
+        await tier.getByRole('spinbutton', { name: 'Скидка, %', exact: true }).fill(discount)
+      }
+      const examples = parameter.getByRole('table', { name: 'Примеры стоимости', exact: true })
+      await examples.getByRole('row', { name: /^11\s+0%\s+77\s*000\s*₽$/ }).waitFor()
+      await examples.getByRole('row', { name: /^30\s+3%\s+203\s*700\s*₽$/ }).waitFor()
+      await examples.getByRole('row', { name: /^31\s+5%\s+206\s*150\s*₽$/ }).waitFor()
+      assert.ok(await parameter.evaluate((element) => element.scrollWidth <= element.clientWidth + 1))
+      await parameter.getByRole('button', { name: 'Сохранить параметр', exact: true }).click()
+      await parameter.waitFor({ state: 'hidden' })
+      await editor.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await editor.waitFor({ state: 'hidden' })
+
+      const item = dialog.getByRole('list', { name: 'Выбранные услуги', exact: true })
+        .getByRole('listitem').filter({ hasText: title })
+      const participants = item.getByRole('spinbutton', { name: 'Количество участников', exact: true })
+      await item.getByText('Допустимые значения — 11–150', { exact: true }).waitFor()
+      assert.equal(await participants.getAttribute('min'), '11')
+      assert.equal(await participants.getAttribute('max'), '150')
+      for (const outOfBounds of ['10', '151']) {
+        await participants.fill(outOfBounds)
+        await item.getByText(/Укажите значение от 11 до 150/).waitFor()
+        assert.equal(await participants.getAttribute('aria-invalid'), 'true')
+      }
+      await participants.fill('30')
+      await item.getByText(/60 мин за выполнение.*203\s*700\s*₽/).waitFor()
+      const [savedResponse] = await Promise.all([
+        page.waitForResponse((response) =>
+          new URL(response.url()).pathname === '/api/party/orders' && response.request().method() === 'POST'
+        ),
+        dialog.getByRole('button', { name: 'Сохранить как заявку', exact: true }).click(),
+      ])
+      const saved = await savedResponse.json()
+      assert.ok(savedResponse.ok(), JSON.stringify(saved.error))
+      assert.equal(saved.data.contractAmount, 203700)
+      await page.getByRole('button', { name: 'Редактировать по шагам', exact: true }).waitFor()
+
+      await page.goto(`${origin}/company/services?companyId=${company._id}`, { waitUntil: 'domcontentloaded' })
+      const serviceCard = page.locator('article').filter({ has: page.getByText(title, { exact: true }) })
+      const minimumPrice = serviceCard.getByText(/^от 77\s*000\s*₽$/)
+      await minimumPrice.waitFor()
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await minimumPrice.waitFor()
+      assert.deepEqual(errors, [], 'Browser runtime errors')
+      console.log('PASS browser: participant bounds, threshold discounts, saved order price and catalog minimum at 390 and 1280 px')
+      await context.close()
+      return
+    }
     if (multiPlace) {
       const { roomA, roomB, activity } = multiPlace
       const next = () => dialog.getByRole('button', { name: 'Далее', exact: true }).click()

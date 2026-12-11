@@ -246,6 +246,8 @@ export const normalizePartyServiceRanges = (value, field) => {
 
 const normalizeParticipantPricing = (value, field) => {
   if (isBlank(value.pricePerParticipant)) invalid('Укажите цену за участника')
+  const min = optional(value.min, (minimum) => numericUnits(minimum, { title: 'Минимум участников' }, 1), 1)
+  const max = optional(value.max, (maximum) => numericUnits(maximum, { title: 'Максимум участников' }, min))
   const discountTiers = list(value.discountTiers, 'Допустимо до 50 порогов скидки').map((tier) => {
     if (!isRecord(tier)) invalid('Проверьте порог скидки')
     const min = integer(tier.min, 1, participantLimit, 'Укажите целое число участников для порога скидки от 1 до 100 000')
@@ -259,7 +261,8 @@ const normalizeParticipantPricing = (value, field) => {
     required: true,
     unit: 'чел.',
     allowDecimal: false,
-    min: 1,
+    min,
+    max,
     pricePerParticipant: price(value.pricePerParticipant),
     discountTiers,
   }
@@ -337,7 +340,7 @@ export const redactPartyServiceConfigurationPrices = (configuration) => {
   const fields = configuration.fields.map(({ id, title, type, required, unit, allowDecimal, min, max, durationPerUnit, mode, tiers, options }) => {
     const shared = { id, title, type, required }
     if (type === 'number') return { ...shared, unit, allowDecimal, min, max, durationPerUnit }
-    if (type === 'participantPricing') return { ...shared, unit, allowDecimal, min }
+    if (type === 'participantPricing') return { ...shared, unit, allowDecimal, min, max }
     if (type === 'ranges') return {
       ...shared, unit, allowDecimal, mode,
       tiers: tiers.map(({ min, max, includedUnits, durationMinutes }) => ({ min, max, includedUnits, durationMinutes })),
@@ -359,9 +362,24 @@ const participantPrice = (field, count) => {
   return { discountPercent, rateKopecks, total }
 }
 
+const numberPrice = (field, ticks) =>
+  BigInt(ticks) * BigInt(kopecks(field.pricePerUnit ?? 0, { signed: true })) * moneyPerTick
+
+const rangePrice = (service, field, tier, ticks) => {
+  const included = tier.includedUnits == null
+    ? Math.max(0, asTicks(tier.min) - (field.allowDecimal ? 1 : unitsScale))
+    : asTicks(tier.includedUnits)
+  const chargedTicks = Math.max(0, ticks - included)
+  const base = tier.price ?? (field.mode === 'base' ? service.price ?? 0 : 0)
+  const total = amount(base) + numberPrice(tier, chargedTicks)
+  const limit = tier.maxPrice == null ? null : amount(tier.maxPrice)
+  return limit != null && total > limit ? limit : total
+}
+
 export const previewPartyParticipantPricing = (field, input) => {
   const count = decimal(input)
-  if (field.pricePerParticipant == null || !Number.isSafeInteger(count) || count < 1 || count > participantLimit)
+  if (field.pricePerParticipant == null || !Number.isSafeInteger(count) ||
+      count < (field.min ?? 1) || count > (field.max ?? participantLimit))
     return null
   const { discountPercent, rateKopecks, total } = participantPrice(field, count)
   if (total > BigInt(amountLimitKopecks) * moneyScale) return null
@@ -409,7 +427,7 @@ const calculateFields = (service, input) => {
       continue
     }
 
-    const number = numericUnits(value, field, field.min ?? 0, field.max ?? participantLimit, key)
+    const number = numericUnits(value, field, field.min ?? (type === 'participantPricing' ? 1 : 0), field.max ?? participantLimit, key)
     const ticks = asTicks(number)
     captured.push([id, number])
     details.push(`${title}: ${number.toLocaleString('ru-RU')} ${field.unit}`)
@@ -418,22 +436,15 @@ const calculateFields = (service, input) => {
       continue
     }
     if (type === 'number') {
-      extraPrice += BigInt(ticks) * BigInt(kopecks(field.pricePerUnit ?? 0, { signed: true })) * moneyPerTick
+      extraPrice += numberPrice(field, ticks)
       extraDuration += ticks * (field.durationPerUnit ?? 0)
       continue
     }
 
     const tier = field.tiers.find(({ min, max }) => number >= min && (max == null || number <= max))
     if (!tier) invalid(`Для такого значения в поле «${title}» нет диапазона`, key)
-    const replacesBase = field.mode === 'base'
-    const included = tier.includedUnits == null
-      ? Math.max(0, asTicks(tier.min) - (field.allowDecimal ? 1 : unitsScale))
-      : asTicks(tier.includedUnits)
-    const chargedTicks = Math.max(0, ticks - included)
-    let tierPrice = tier.price == null ? (replacesBase ? amount(service.price ?? 0) : 0n) : amount(tier.price)
-    tierPrice += BigInt(chargedTicks) * BigInt(kopecks(tier.pricePerUnit ?? 0, { signed: true })) * moneyPerTick
-    if (tier.maxPrice != null && tierPrice > amount(tier.maxPrice)) tierPrice = amount(tier.maxPrice)
-    if (replacesBase) {
+    const tierPrice = rangePrice(service, field, tier, ticks)
+    if (field.mode === 'base') {
       basePrice = tierPrice
       if (tier.durationMinutes != null) baseDuration = asTicks(tier.durationMinutes)
     } else {
@@ -458,3 +469,65 @@ const calculateFields = (service, input) => {
 
 export const calculatePartyServiceConfiguration = (service, input = {}) =>
   isFieldConfiguration(service.configuration) ? calculateFields(service, input) : calculateLegacyConfiguration(service, input)
+
+const minimumPriceFieldValue = (service, field) => {
+  const candidates = []
+  if (!field.required) {
+    const omittedPrice = isPartyServiceBaseField(field) ? amount(service.price ?? 0) : 0n
+    candidates.push({ value: undefined, price: omittedPrice })
+  }
+
+  if (field.type === 'checkboxes') {
+    const discounted = field.options.filter(({ priceDelta }) => priceDelta < 0).map(({ id }) => id)
+    if (discounted.length || !field.required) return discounted.length ? discounted : undefined
+    for (const { id, priceDelta } of field.options)
+      candidates.push({ value: [id], price: amount(priceDelta) })
+  } else if (field.type === 'select') {
+    for (const { id, priceDelta } of field.options)
+      candidates.push({ value: id, price: amount(priceDelta) })
+  } else if (field.type === 'number') {
+    const value = field.pricePerUnit < 0 ? field.max ?? participantLimit : field.min ?? 0
+    candidates.push({ value, price: numberPrice(field, asTicks(value)) })
+  } else if (field.type === 'participantPricing') {
+    const min = field.min ?? 1
+    const max = field.max ?? participantLimit
+    // The total grows within each discount band. A new threshold can lower it.
+    const counts = [min, ...(field.discountTiers ?? []).map((tier) => tier.min).filter((count) => count > min && count <= max)]
+    for (const value of counts)
+      candidates.push({ value, price: participantPrice(field, value).total })
+  } else if (field.type === 'ranges') {
+    for (const tier of field.tiers) {
+      const value = tier.pricePerUnit < 0 ? tier.max ?? participantLimit : tier.min
+      candidates.push({ value, price: rangePrice(service, field, tier, asTicks(value)) })
+    }
+  }
+
+  return candidates.reduce((best, candidate) =>
+    !best || candidate.price < best.price ? candidate : best, null)?.value
+}
+
+export const getPartyServiceMinimumPrice = (service) => {
+  if (!service?.configuration) return null
+  try {
+    const { fields } = editablePartyServiceConfiguration(service.configuration)
+    if (!fields.length) return null
+    const values = Object.fromEntries(fields.flatMap((field) => {
+      const value = minimumPriceFieldValue(service, field)
+      return value === undefined ? [] : [[field.id, value]]
+    }))
+    const input = isFieldConfiguration(service.configuration)
+      ? { values }
+      : {
+        participants: values[fields.find(({ type }) => type === 'ranges')?.id],
+        addonIds: values[fields.find(({ type }) => type === 'checkboxes')?.id],
+        optionIds: Object.fromEntries(fields.filter(({ type, id }) => type === 'select' && Object.hasOwn(values, id))
+          .map(({ id }) => [id, values[id]])),
+      }
+
+    // A catalog price is displayed only when the minimum can be booked.
+    return calculatePartyServiceConfiguration(service, input).unitPrice
+  } catch (error) {
+    if (error.code === 'partycrm_invalid_service_configuration') return null
+    throw error
+  }
+}

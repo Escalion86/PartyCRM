@@ -4,6 +4,7 @@ import { useState, useMemo } from 'react'
 import { faPencilAlt, faTrash } from '@fortawesome/free-solid-svg-icons'
 import IconActionButton from '@components/IconActionButton'
 import { formatMoney } from '@helpers/formatMoney'
+import { getPartyServiceMinimumPrice } from '@helpers/partyServiceConfiguration'
 import { useAtomValue } from 'jotai'
 import serviceGroupsAtom from '@state/atoms/serviceGroupsAtom'
 import cn from 'classnames'
@@ -42,6 +43,9 @@ const ServiceCard = ({ service, canManage, onEdit, onDelete }) => {
   const title = service.title || 'Без названия'
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const minimumPrice = useMemo(() => getPartyServiceMinimumPrice(service), [service])
+  const price = service.configuration ? minimumPrice : service.price
+  const showPrice = service.configuration ? price != null : price > 0
 
   const handleDelete = async () => {
     if (!window.confirm(`Удалить услугу «${title}»?`)) return
@@ -87,12 +91,12 @@ const ServiceCard = ({ service, canManage, onEdit, onDelete }) => {
         <div className="min-w-0 flex-[1_1_10rem]">{details}</div>
       )}
       <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
-        {service.configuration ? (
-          <span className="text-sm font-medium text-slate-700">Расчёт по параметрам</span>
-        ) : service.price > 0 && (
+        {showPrice ? (
           <span className="whitespace-nowrap text-sm font-semibold text-slate-900 tabular-nums">
-            {formatMoney(service.price)}
+            {service.configuration ? `от ${formatMoney(price)}` : formatMoney(price)}
           </span>
+        ) : service.configuration && (
+          <span className="text-sm font-medium text-slate-700">Расчёт по параметрам</span>
         )}
         {canManage && (
           <div className="relative z-10 flex shrink-0 gap-1">

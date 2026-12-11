@@ -187,6 +187,38 @@ test('participant pricing keeps fractional kopecks until the whole service has b
   }).unitPrice, 0.02)
 })
 
+test('participant pricing enforces the group size bounds in previews and orders', () => {
+  const normalize = (overrides = {}) => normalizePartyServiceConfiguration({ fields: [{
+    ...participantPricing,
+    min: '11',
+    max: '150',
+    discountTiers: [{ min: 21, percent: 3 }, { min: 31, percent: 5 }],
+    ...overrides,
+  }] })
+  const configuration = normalize()
+  const [field] = configuration.fields
+  const calculate = (count) => calculatePartyServiceConfiguration({ price: 77000, configuration }, {
+    values: { 'group-size': count },
+  })
+
+  assert.equal(field.min, 11)
+  assert.equal(field.max, 150)
+  for (const [count, expected] of [[11, 77000], [21, 142590], [30, 203700], [31, 206150], [150, 997500]]) {
+    assert.equal(previewPartyParticipantPricing(field, count).total, expected)
+    assert.equal(calculate(count).unitPrice, expected)
+  }
+  for (const count of [10, 151]) {
+    assert.equal(previewPartyParticipantPricing(field, count), null)
+    assert.throws(() => calculate(count), { field: 'values.group-size' })
+  }
+  const [redactedField] = redactPartyServiceConfigurationPrices(configuration).fields
+  assert.equal(redactedField.min, 11)
+  assert.equal(redactedField.max, 150)
+  assert.throws(() => normalize({ min: 0 }), /Минимум участников/)
+  assert.throws(() => normalize({ min: 11.5 }), /Минимум участников/)
+  assert.throws(() => normalize({ max: 10 }), /Максимум участников/)
+})
+
 test('validates participant discount rules and redacts prices while preserving the field for order input', () => {
   const normalize = (overrides) => normalizePartyServiceConfiguration({ fields: [{ ...participantPricing, ...overrides }] })
   assert.throws(() => normalize({ pricePerParticipant: '' }), /цену за участника/)
@@ -200,7 +232,7 @@ test('validates participant discount rules and redacts prices while preserving t
   const masked = redactPartyServiceConfigurationPrices(normalize())
   assert.deepEqual(masked.fields[0], {
     id: 'group-size', title: 'Количество участников', type: 'participantPricing', required: true,
-    unit: 'чел.', allowDecimal: false, min: 1,
+    unit: 'чел.', allowDecimal: false, min: 1, max: null,
   })
   assert.equal(previewPartyParticipantPricing(masked.fields[0], 32), null)
   const service = { configuration: masked, duration: 90 }
